@@ -8,7 +8,7 @@ const serviceWorker = fs.readFileSync(
   'utf8'
 );
 const clientEntrypoint = fs.readFileSync(
-  path.join(__dirname, '..', 'client', 'src', 'index.js'),
+  path.join(__dirname, '..', 'client', 'src', 'index.jsx'),
   'utf8'
 );
 
