@@ -101,12 +101,12 @@ class TimetableRepository:
                     (json.dumps(operator_result), run_id))
         publish = os.environ.get('GABS_AUTO_APPROVE', '0') == '1'
         config = self.connection.get_dsn_parameters()
-        node_config = {key: config[key] for key in ('host', 'port', 'user', 'password', 'options') if config.get(key)}
+        node_config = {key: config[key] for key in ('host', 'port', 'user', 'options') if config.get(key)}
         node_config['database'] = config.get('dbname')
-        # get_dsn_parameters deliberately omits the password.
-        dsn = psycopg2.extensions.parse_dsn(self.connection.dsn)
-        if dsn.get('password'):
-            node_config['password'] = dsn['password']
+        # get_dsn_parameters omits the password and connection.dsn masks it.
+        password = self.connection.info.password
+        if password:
+            node_config['password'] = password
         if config.get('sslmode') in ('require', 'verify-ca', 'verify-full'):
             node_config['ssl'] = True
         result = subprocess.run(

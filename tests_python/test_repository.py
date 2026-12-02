@@ -1,5 +1,8 @@
+import json
+import os
 import re
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from tests_python.test_canonical_and_diff import extraction
@@ -326,6 +329,64 @@ class CaptureConnection:
 
     def cursor(self, **_kwargs):
         return CaptureCursor(self)
+
+
+class GabsReviewConnection(CaptureConnection):
+    def __init__(self, password, sslmode):
+        super().__init__()
+        self.dsn = "host=db.example.test user=review_test dbname=timetables_test password=xxx"
+        self.info = SimpleNamespace(password=password)
+        self.parameters = {
+            "host": "db.example.test",
+            "port": "5433",
+            "user": "review_test",
+            "dbname": "timetables_test",
+            "options": "-csearch_path=review_test",
+            "sslmode": sslmode,
+        }
+
+    def get_dsn_parameters(self):
+        return dict(self.parameters)
+
+
+class GabsReviewRunnerTest(unittest.TestCase):
+    def test_handoff_uses_connection_info_password_and_omits_empty_password(self):
+        for password in ("actual-test-password", "", None):
+            for auto_approve in ("0", "1"):
+                for sslmode in ("disable", "prefer", "require", "verify-ca", "verify-full"):
+                    with self.subTest(password=password, auto_approve=auto_approve, sslmode=sslmode):
+                        connection = GabsReviewConnection(password, sslmode)
+                        repository = TimetableRepository(connection)
+                        summary = {"failed": 0, "publishing_enabled": auto_approve == "1"}
+                        with mock.patch.dict(os.environ, {"GABS_AUTO_APPROVE": auto_approve}), mock.patch(
+                            "subprocess.run",
+                            return_value=SimpleNamespace(stdout=json.dumps(summary), stderr="", returncode=0),
+                        ) as run:
+                            self.assertEqual(repository.review_gabs_timetables(3, {"discovered": 1}), summary)
+
+                        run.assert_called_once()
+                        args, kwargs = run.call_args
+                        self.assertEqual(args[0], [
+                            "node", "scripts/review-gabs-timetables.js", "--run-id=3",
+                            "--publish" if auto_approve == "1" else "--record-only",
+                        ])
+                        config = json.loads(kwargs["env"]["FIKA_GABS_DATABASE_CONFIG"])
+                        expected = {
+                            "host": "db.example.test",
+                            "port": "5433",
+                            "user": "review_test",
+                            "database": "timetables_test",
+                            "options": "-csearch_path=review_test",
+                        }
+                        if password:
+                            expected["password"] = password
+                            self.assertEqual(config["password"], password)
+                            self.assertNotEqual(config["password"], "xxx")
+                        else:
+                            self.assertNotIn("password", config)
+                        if sslmode in ("require", "verify-ca", "verify-full"):
+                            expected["ssl"] = True
+                        self.assertEqual(config, expected)
 
 
 class TimetableRepositoryTest(unittest.TestCase):
