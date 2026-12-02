@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb: Node dependencies (server and client), the Python
+# verification venv, and a local PostgreSQL for the opt-in integration tests.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+step() {
+  local name="$1"; shift
+  local start=$SECONDS
+  echo "==> $name"
+  "$@"
+  echo "<== $name ($((SECONDS - start))s)"
+}
+
+install_system_packages() {
+  if ! command -v pg_ctlcluster >/dev/null 2>&1; then
+    sudo apt-get update -qq
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql
+  fi
+}
+
+# npm ci always deletes node_modules, so skip it when the installed tree
+# already matches the lockfile (npm writes node_modules/.package-lock.json).
+npm_ci_if_needed() {
+  local dir="$1"
+  if [ -f "$dir/node_modules/.package-lock.json" ] &&
+    [ "$dir/node_modules/.package-lock.json" -nt "$dir/package-lock.json" ]; then
+    echo "$dir/node_modules is up to date"
+    return
+  fi
+  npm ci --prefix "$dir" --no-audit --no-fund
+}
+
+install_python() {
+  [ -x .venv/bin/python ] || python3 -m venv .venv
+  .venv/bin/pip install --disable-pip-version-check -q -r requirements.txt
+}
+
+setup_postgres() {
+  local version conf
+  version="$(pg_lsclusters -h | awk 'NR==1 {print $1}')"
+  conf="/etc/postgresql/$version/main/conf.d/amp-orb.conf"
+  # Tests connect over a socket in /tmp; durability does not matter in an orb.
+  sudo tee "$conf" >/dev/null <<'EOF'
+unix_socket_directories = '/var/run/postgresql,/tmp'
+fsync = off
+synchronous_commit = off
+full_page_writes = off
+EOF
+  sudo pg_ctlcluster "$version" main restart
+  sudo -u postgres psql -qtAc "SELECT 1 FROM pg_roles WHERE rolname = '$USER'" | grep -q 1 ||
+    sudo -u postgres createuser --superuser "$USER"
+  psql -h /tmp -d postgres -qtAc "SELECT 1 FROM pg_database WHERE datname = 'fika'" | grep -q 1 ||
+    createdb -h /tmp fika
+  # Stop cleanly so the snapshot holds a consistent data directory; resume starts it.
+  sudo pg_ctlcluster "$version" main stop
+}
+
+write_agent_guidance() {
+  local file="$HOME/.config/amp/AGENTS.md" marker="# fika_app orb notes"
+  mkdir -p "$(dirname "$file")"
+  grep -Fqx "$marker" "$file" 2>/dev/null && return
+  cat >>"$file" <<'EOF'
+
+# fika_app orb notes
+
+- Client (Vite + Jest): `npm start --prefix client`, `npm test --prefix client -- --runInBand`.
+- Python: use `.venv/bin/python` (e.g. `.venv/bin/python -m unittest discover -s tests_python -v`).
+- A local PostgreSQL runs with a socket in `/tmp` and an empty `fika` database owned by `$USER`.
+  `.agents/resume` starts it. Integration tests are opt-in:
+  `FIKA_STATUS_TEST_DATABASE=fika FIKA_PUBLICATION_TEST_DATABASE=fika npm test` and
+  `FIKA_SECTION_TEST_DSN='dbname=fika host=/tmp' .venv/bin/python -m unittest tests_python.test_sections_integration -v`.
+EOF
+}
+
+step "system packages" install_system_packages
+step "npm ci (server)" npm_ci_if_needed .
+step "npm ci (client)" npm_ci_if_needed client
+step "python venv" install_python
+step "postgres" setup_postgres
+step "agent guidance" write_agent_guidance

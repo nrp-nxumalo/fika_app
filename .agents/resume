@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Starts the local PostgreSQL used by integration tests; processes do not survive pauses.
+set -euo pipefail
+
+if command -v pg_lsclusters >/dev/null 2>&1; then
+  pg_lsclusters -h | while read -r version cluster _ status _; do
+    [ "$status" = online ] || sudo pg_ctlcluster "$version" "$cluster" start
+  done
+fi
