@@ -29,6 +29,15 @@ _SCRIPT_PDF_RE = re.compile(
     r'"timetable"\s*:\s*"(?P<url>[^"?]+\.pdf(?:\?[^\"]*)?)"',
     re.IGNORECASE,
 )
+_ROUTE_CODE = r"[A-Z]*[0-9]+[A-Z]*"
+
+
+def _route_header(words: Sequence[str], context: str) -> tuple[str, str]:
+    header = " ".join(" ".join(words).split())
+    match = re.fullmatch(rf"({_ROUTE_CODE})(?:\s*[:–-]\s*|\s+)(\S.*)", header, re.I)
+    if not match or not re.search(r"[^\W\d_]", match.group(2)):
+        raise ParseError(f"{context}: missing route code/title")
+    return match.group(1).upper(), match.group(2)
 
 
 def _is_timetable_pdf(url: str) -> bool:
@@ -152,8 +161,20 @@ def _merge_page_tables(
     cleaned = [table for table in cleaned if table]
     if not cleaned:
         return []
-    primary = cleaned[0]
-    for table in cleaned[1:]:
+    blocks: List[List[List[str]]] = []
+    for table in cleaned:
+        start = 0
+        for index in range(1, len(table)):
+            # Some PDFs stack complete morning/afternoon grids inside one
+            # detected table. A fresh Dep immediately after Arr starts another
+            # trip block, not another visit to every stop on the route.
+            if (table[index - 1][1:2] == ["Arr"]
+                    and table[index][1:2] == ["Dep"]):
+                blocks.append(table[start:index])
+                start = index
+        blocks.append(table[start:])
+    primary = blocks[0]
+    for table in blocks[1:]:
         if [row[0] for row in table] != [row[0] for row in primary]:
             raise ParseError(
                 f"{source_name} page {page_number}: split tables have different stops"
@@ -171,18 +192,43 @@ def _page_data(page: Any, page_number: int, source_name: str) -> Dict[str, Any] 
     service_words = _words_by_height(words, 12.0)
     direction_words = _words_by_height(words, 10.5)
     tables = page.extract_tables() or []
+    modern_layout = not route_words
+    if modern_layout:
+        # The redesigned PDFs use 11pt route codes, 10pt titles and smaller
+        # service/direction labels. Keep these separate from the trip-count
+        # summary and fare legend on the same lines.
+        route_words = _words_by_height(words, 11.0) + _words_by_height(words, 10.0)
+        service_words = _words_by_height(words, 7.3)
+        direction_words = _words_by_height(words, 8.5)
+        # pdfplumber also detects the enclosing coloured banner as a table,
+        # either separately or as spanning rows around the timetable grid.
+        # A spanning cell has None in every remaining column; real grid cells
+        # (including unserved stops) are strings, even when empty.
+        tables = [[row for row in table if any(
+            cell is not None for cell in row[1:]
+        )] for table in tables]
     if not route_words and not service_words and not direction_words and not tables:
         return None
-    if len(route_words) < 2:
-        raise ParseError(f"{source_name} page {page_number}: missing route code/title")
+    code, route_name = _route_header(route_words, f"{source_name} page {page_number}")
+    direction_label = " ".join(direction_words).strip()
+    summary = re.fullmatch(
+        r"(\d+) stops • (\d+) trips \((\d{2}:\d{2}[–-]\d{2}:\d{2})\)",
+        " ".join(_words_by_height(words, 7.2)),
+    ) if modern_layout else None
     result = {
-        "code": route_words[0].strip(":").upper(),
-        "route_name": " ".join(route_words[1:]).strip(),
-        "direction_label": " ".join(direction_words).strip(),
+        "code": code,
+        "route_name": route_name,
+        "direction_label": direction_label,
         "service_label": " ".join(service_words).strip(),
         "rows": _merge_page_tables(tables, source_name, page_number),
         "page_number": page_number,
+        "modern_layout": modern_layout,
+        "summary": (int(summary[1]), int(summary[2]), summary[3]) if summary else None,
     }
+    if modern_layout:
+        for row in result["rows"]:
+            # The red station bullet is a map symbol, not part of the name.
+            row[0] = row[0].removeprefix("•").strip()
     missing = [
         name
         for name in ("code", "route_name", "direction_label", "service_label", "rows")
@@ -201,9 +247,75 @@ def _page_data(page: Any, page_number: int, source_name: str) -> Dict[str, Any] 
     return result
 
 
-def _direction_details(label: str) -> Dict[str, str]:
+def _join_stop_pages(pages: List[Dict[str, Any]], source_name: str) -> List[Dict[str, Any]]:
+    """Complete vertically split grids before merging pages of extra trips.
+
+    The repeated modern summary identifies a partial stop list and its full
+    trip count. Do not infer a vertical continuation merely from changed stops.
+    """
+    complete = []
+    remaining = iter(pages)
+    for page in remaining:
+        summary = page["summary"]
+        if summary is None or len(page["rows"]) >= summary[0]:
+            complete.append(page)
+            continue
+        context = f"{source_name} page {page['page_number']}: vertical stop continuation"
+        stop_count, trip_count, _ = summary
+        rows = [list(row) for row in page["rows"]]
+        if rows[0][1] != "Dep":
+            raise ParseError(f"{context} has no starting departure row")
+        previous_page_number = page["page_number"]
+        while len(rows) < stop_count:
+            if any(len(row) != trip_count + 2 for row in rows):
+                raise ParseError(f"{context} trip column count changed")
+            if any(row[1] for row in rows[1:]):
+                raise ParseError(f"{context} has a premature departure/arrival marker")
+            continuation = next(remaining, None)
+            if continuation is None:
+                raise ParseError(f"{context} is incomplete ({len(rows)} of {stop_count} stops)")
+            if (continuation["page_number"] != previous_page_number + 1 or any(
+                continuation[key] != page[key]
+                for key in ("code", "route_name", "direction_label", "service_label", "summary")
+            )):
+                raise ParseError(f"{context} page/header mismatch")
+            following = continuation["rows"]
+            if any(len(row) != trip_count + 2 for row in following):
+                raise ParseError(f"{context} trip column count changed")
+            if len(rows) + len(following) > stop_count:
+                raise ParseError(f"{context} exceeds the printed stop count")
+            # Same-position columns must have compatible times across the seam.
+            # Without evidence of continuity, leave ambiguous/overnight layouts
+            # for review rather than shifting or sorting columns to fit.
+            comparable = False
+            for column in range(2, trip_count + 2):
+                before = next((time for row in reversed(rows)
+                               if (time := normalize_time(row[column])) is not None), None)
+                after = next((time for row in following
+                              if (time := normalize_time(row[column])) is not None), None)
+                if before is not None and after is not None:
+                    comparable = True
+                    if after < before:
+                        raise ParseError(f"{context} trip {column - 1} moves backwards at the page break")
+            if not comparable:
+                raise ParseError(f"{context} has no comparable times across the page break")
+            rows.extend(list(row) for row in following)
+            previous_page_number = continuation["page_number"]
+        if rows[-1][1] != "Arr" or any(row[1] for row in rows[1:-1]):
+            raise ParseError(f"{context} has invalid departure/arrival markers")
+        complete.append({**page, "rows": rows})
+    return complete
+
+
+def _direction_details(label: str, route_code: str | None = None) -> Dict[str, str]:
+    if route_code is not None:
+        # Modern headings omit both "Direction:" and the route code. Loop
+        # routes 213/223 say just "Table View"; preserve the printed name.
+        if not label.strip():
+            raise ParseError("missing MyCiTi direction")
+        return {"code": route_code, "name": label.strip()}
     title = re.sub(r"^Direction:\s*", "", label, flags=re.IGNORECASE).strip()
-    match = re.match(r"^(To|From)\s+(\S+)\s+(.+)$", title, flags=re.IGNORECASE)
+    match = re.fullmatch(rf"(To|From)\s+({_ROUTE_CODE})\s+(.+)", title, flags=re.IGNORECASE)
     if not match:
         raise ParseError(f"unexpected MyCiTi direction format: {label!r}")
     return {
@@ -230,6 +342,7 @@ def _canonical_trips(
     service_days: List[str],
 ) -> List[Dict[str, Any]]:
     column_count = max(len(row) for row in rows)
+    stop_names = _stop_visit_names(rows)
     trips: List[Dict[str, Any]] = []
     for column in range(2, column_count):
         cells: List[Dict[str, Any]] = []
@@ -242,7 +355,7 @@ def _canonical_trips(
             cells.append(
                 {
                     "sequence": sequence,
-                    "stop_name": row[0],
+                    "stop_name": stop_names[sequence],
                     "time": normalize_time(raw),
                     "raw_time": raw,
                     "stop_time_type": stop_time_type(raw),
@@ -259,6 +372,34 @@ def _canonical_trips(
     if not trips:
         raise ParseError("MyCiTi service contained no scheduled trips")
     return trips
+
+
+def _stop_visit_names(rows: List[List[str]]) -> List[str]:
+    """Keep distinct loop visits representable in the unique-name contract.
+
+    Only non-adjacent rows with different scheduled times in a shared trip
+    demonstrate a repeat visit. Identical/ambiguous rows remain quarantined.
+    Qualifiers describe row order, not an inferred platform or location.
+    """
+    positions: Dict[str, List[int]] = {}
+    names = [row[0] for row in rows]
+    for index, name in enumerate(names):
+        positions.setdefault(" ".join(name.split()).casefold(), []).append(index)
+    for indexes in positions.values():
+        if len(indexes) < 2:
+            continue
+        for visit, index in enumerate(indexes, start=1):
+            for previous in indexes[:visit - 1]:
+                distinct_times = any(
+                    normalize_time(first) is not None
+                    and normalize_time(second) is not None
+                    and normalize_time(first) != normalize_time(second)
+                    for first, second in zip(rows[previous][2:], rows[index][2:])
+                )
+                if index - previous <= 1 or not distinct_times:
+                    raise ParseError(f"ambiguous repeated stop rows: {rows[index][0]!r}")
+            names[index] = f"{rows[index][0]} (visit {visit})"
+    return names
 
 
 class MyCitiAdapter(OperatorAdapter):
@@ -323,13 +464,22 @@ class MyCitiAdapter(OperatorAdapter):
             )
         if len(route_names) != 1:
             raise ParseError(f"{source_name}: PDF contains multiple route names")
+        pages = _join_stop_pages(pages, source_name)
+        for page in pages:
+            direction = _direction_details(
+                page["direction_label"], page["code"] if page["modern_layout"] else None
+            )
+            if direction["code"] != page["code"]:
+                raise ParseError(f"{source_name}: direction code did not match route {page['code']}")
 
         grouped: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         for page in pages:
             direction = grouped.setdefault(
                 page["direction_label"],
                 {
-                    **_direction_details(page["direction_label"]),
+                    **_direction_details(
+                        page["direction_label"], page["code"] if page["modern_layout"] else None
+                    ),
                     "services": OrderedDict(),
                 },
             )

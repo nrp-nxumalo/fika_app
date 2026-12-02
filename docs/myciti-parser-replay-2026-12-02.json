@@ -1,0 +1,800 @@
+{
+  "captured_on": "2026-12-02",
+  "pdfplumber_version": "0.11.8",
+  "baseline_parser_version": "fika-timetable-parser/1.0.0",
+  "updated_parser_version": "fika-timetable-parser/1.1.1",
+  "discovery": {
+    "historical_run_id": 107,
+    "historical_missing_keys_supplied_by_user": [
+      "118",
+      "241",
+      "242",
+      "243",
+      "264"
+    ],
+    "discovered_keys": [
+      "101",
+      "102",
+      "103",
+      "104",
+      "105",
+      "106",
+      "107",
+      "108",
+      "109",
+      "111",
+      "113",
+      "213",
+      "214A",
+      "214B",
+      "214C",
+      "215",
+      "216",
+      "223",
+      "231",
+      "233",
+      "234",
+      "235",
+      "236",
+      "237",
+      "244",
+      "245",
+      "246",
+      "260",
+      "261",
+      "262",
+      "D01",
+      "D02",
+      "D03",
+      "D04",
+      "D05",
+      "D08",
+      "T01",
+      "T01X",
+      "T02",
+      "T02X",
+      "T03",
+      "T04"
+    ],
+    "missing_from_current_catalogue": [
+      "118",
+      "241",
+      "242",
+      "243",
+      "264"
+    ],
+    "missing_pdf_http_statuses": {
+      "118": 200,
+      "241": 200,
+      "242": 200,
+      "243": 200,
+      "264": 200
+    },
+    "withdrawals": 0,
+    "database_connections": 0
+  },
+  "routes": [
+    {
+      "source_key": "101",
+      "pdf_sha256": "7f55a2ac522a4fe3a5b9f1ea3aabb97ba18622f28fc217a9e553075e3040cfac",
+      "before": {
+        "stage": "parse",
+        "error": "101-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 84
+      }
+    },
+    {
+      "source_key": "102",
+      "pdf_sha256": "6eabd84364ba8ce97a6d567a9462684e348dbbe08378c071b7e0cb1239d6dfbf",
+      "before": {
+        "stage": "parse",
+        "error": "102-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 298
+      }
+    },
+    {
+      "source_key": "103",
+      "pdf_sha256": "f266147c0ddf639a986a6f0fb46d0abe4031c71473422fc4619a22f51cccca7e",
+      "before": {
+        "stage": "parse",
+        "error": "103-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 138
+      }
+    },
+    {
+      "source_key": "104",
+      "pdf_sha256": "9e8fbced2458028e933b3ea601fa3a8025dbc45e7df1786d71a692c3b27c61db",
+      "before": {
+        "stage": "parse",
+        "error": "104-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 108
+      }
+    },
+    {
+      "source_key": "105",
+      "pdf_sha256": "7605dea8ef8257d1e1228aa6a099b0beab749f194e845d6b7a9ef40a60a2df16",
+      "before": {
+        "stage": "parse",
+        "error": "105-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 192
+      }
+    },
+    {
+      "source_key": "106",
+      "pdf_sha256": "6841a85fb1273a7a2c61fddaf2bbd8593d65866694e47c7c1d4ee194be724d53",
+      "before": {
+        "stage": "parse",
+        "error": "106-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 342
+      }
+    },
+    {
+      "source_key": "107",
+      "pdf_sha256": "d9640135b8ec2263d8deae06b575b425dd2267e62aeb5463c1632627858edf5f",
+      "before": {
+        "stage": "parse",
+        "error": "107-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 320
+      }
+    },
+    {
+      "source_key": "108",
+      "pdf_sha256": "8f465383376dfb9a9a6abf2598b9160b1ac785d3732fde722ef9f23d96c6ccd8",
+      "before": {
+        "stage": "parse",
+        "error": "108-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 70
+      }
+    },
+    {
+      "source_key": "109",
+      "pdf_sha256": "1eb5f8d9f1c75544571ef2788b13e6e39269e0923e2d8854c384e88650751379",
+      "before": {
+        "stage": "parse",
+        "error": "109-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 230
+      }
+    },
+    {
+      "source_key": "111",
+      "pdf_sha256": "79c86345794c04ae10efb0cf521d1e42de6c1aa8b315a2dd195d7dd5db441a98",
+      "before": {
+        "stage": "parse",
+        "error": "111-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 84
+      }
+    },
+    {
+      "source_key": "113",
+      "pdf_sha256": "8e63ffb504e53a15e8656f25a121fd0d5335ef55310ef7320c62b90ca629d376",
+      "before": {
+        "stage": "parse",
+        "error": "113-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 78
+      }
+    },
+    {
+      "source_key": "213",
+      "pdf_sha256": "791a56a281c115609914eda2a228f76d39fdaf7e31301eb71d7f10aa8abe3ae6",
+      "before": {
+        "stage": "parse",
+        "error": "213-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 1,
+        "trips": 69
+      }
+    },
+    {
+      "source_key": "214A",
+      "pdf_sha256": "f83386edd7dd749e9f9002f32137d0685c11e864885fdfa74d8a5f465cd75d98",
+      "before": {
+        "stage": "parse",
+        "error": "214a-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 922
+      }
+    },
+    {
+      "source_key": "214B",
+      "pdf_sha256": "e08d71ae9cddc42c7e01e6178229d25bbd8bf2ccf1b06043441402af2ccaa58c",
+      "before": {
+        "stage": "parse",
+        "error": "214b-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 26
+      }
+    },
+    {
+      "source_key": "214C",
+      "pdf_sha256": "76fa3b887e6ba7243368b77db7fc058614775464b2a209ebdd26463f3abf5af7",
+      "before": {
+        "stage": "parse",
+        "error": "214c-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 204
+      }
+    },
+    {
+      "source_key": "215",
+      "pdf_sha256": "200354ab44898772531fc74c0cca7d47ca54ba31faddc5257e2046942bee8b9c",
+      "before": {
+        "stage": "parse",
+        "error": "215-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 252
+      }
+    },
+    {
+      "source_key": "216",
+      "pdf_sha256": "5ff05e6728fb37dc9ee401c302a83af1bd740b38b4b84a97bf797e457d165385",
+      "before": {
+        "stage": "parse",
+        "error": "216-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 269
+      }
+    },
+    {
+      "source_key": "223",
+      "pdf_sha256": "63e99b5baf13699b20e6a57ec2ded5bd7050b30bf094aa23a312377c832b6148",
+      "before": {
+        "stage": "parse",
+        "error": "223-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 1,
+        "trips": 66
+      }
+    },
+    {
+      "source_key": "231",
+      "pdf_sha256": "5419a7cac8d3216c8376c36fe255858a54fb66c179db4d91476fd08d1baa150b",
+      "before": {
+        "stage": "parse",
+        "error": "231-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 204
+      }
+    },
+    {
+      "source_key": "233",
+      "pdf_sha256": "002686ae6d5661c0763a4f6bb87c7893de2e5139bbd97a30a4b1c680040b9cf4",
+      "before": {
+        "stage": "parse",
+        "error": "233-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 31
+      }
+    },
+    {
+      "source_key": "234",
+      "pdf_sha256": "74b6eb9b87ddd9cc24fbedcb48ca617c00685ed5c4f978cf15007d252289004a",
+      "before": {
+        "stage": "parse",
+        "error": "234-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 164
+      }
+    },
+    {
+      "source_key": "235",
+      "pdf_sha256": "26c209ecd747ed86640e6b95be97ed46927c58750b08e1d7f974e0516dd147be",
+      "before": {
+        "stage": "parse",
+        "error": "235-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 177
+      }
+    },
+    {
+      "source_key": "236",
+      "pdf_sha256": "69d8af22330d3a64ce38c3715276f531d60897c9126e6fbeb97270705d25e8f1",
+      "before": {
+        "stage": "parse",
+        "error": "236-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 284
+      }
+    },
+    {
+      "source_key": "237",
+      "pdf_sha256": "768442ab4dd9640e027bbfa3289477c041c878e7f8f0610d66cdfd461d420c9e",
+      "before": {
+        "stage": "parse",
+        "error": "237-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 308
+      }
+    },
+    {
+      "source_key": "244",
+      "pdf_sha256": "1550e95b785fad73c3b9e151f72f89100efbccd4c10db7a00ecf570866212ae1",
+      "before": {
+        "stage": "parse",
+        "error": "244-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 237
+      }
+    },
+    {
+      "source_key": "245",
+      "pdf_sha256": "8c53a2869186b58616787d6cd71cfedc28f68fd48b52ff7bf9443cdf03d2c359",
+      "before": {
+        "stage": "parse",
+        "error": "245-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 224
+      }
+    },
+    {
+      "source_key": "246",
+      "pdf_sha256": "364209609fdff3446f587d91702b26c9f14507f7b3ab339fc45e7adb24a71486",
+      "before": {
+        "stage": "parse",
+        "error": "246-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 146
+      }
+    },
+    {
+      "source_key": "260",
+      "pdf_sha256": "83e59d4d4c47a92bdd7d69157f4ae4cdd02918e6fac0943f8654126b0a33da4c",
+      "before": {
+        "stage": "parse",
+        "error": "260-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 116
+      }
+    },
+    {
+      "source_key": "261",
+      "pdf_sha256": "30f60cf4da559a2baefcb88017f1daee8c646b75028aa5dd7923be6d9632b070",
+      "before": {
+        "stage": "parse",
+        "error": "261-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 652
+      }
+    },
+    {
+      "source_key": "262",
+      "pdf_sha256": "c66295f842cfb614bcc7f5c3da059b641e72053eb60b57906fb4ecf2fcb2057a",
+      "before": {
+        "stage": "parse",
+        "error": "262-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 120
+      }
+    },
+    {
+      "source_key": "D01",
+      "pdf_sha256": "61857facea1ed74c86f831d1901d16753857b0605ef133154d83015589018cf7",
+      "before": {
+        "stage": "parse",
+        "error": "D01-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 218
+      }
+    },
+    {
+      "source_key": "D02",
+      "pdf_sha256": "10550e5b1e2a2e0257d34dadc983b2d19b4840658b610fb4a2e45544db277f65",
+      "before": {
+        "stage": "parse",
+        "error": "D02-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 196
+      }
+    },
+    {
+      "source_key": "D03",
+      "pdf_sha256": "49e54d91fd77af174b37e2ea613c9135823b9d6ec642788156253e63c0a057dc",
+      "before": {
+        "stage": "parse",
+        "error": "D03-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 33
+      }
+    },
+    {
+      "source_key": "D04",
+      "pdf_sha256": "a9de0ff6b4f85c1aeec02d5a749a2934f411a82fc31b773c5eab1c2f0ead2e3d",
+      "before": {
+        "stage": "parse",
+        "error": "D04-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 153
+      }
+    },
+    {
+      "source_key": "D05",
+      "pdf_sha256": "8e237ea12fd3d8c263580600796c6b0c054a95b95585fdf1d4e1833a1112a423",
+      "before": {
+        "stage": "parse",
+        "error": "D05-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 16
+      }
+    },
+    {
+      "source_key": "D08",
+      "pdf_sha256": "6be456eca133992b2be8cfd5e5e0946cae55f374b1e91dd9a26522fbe4f54d8e",
+      "before": {
+        "stage": "parse",
+        "error": "D08-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 232
+      }
+    },
+    {
+      "source_key": "T01",
+      "pdf_sha256": "9bba4e7d796095025a5f4ab0490c9ca7af61814ce5370755df301900bce3bb04",
+      "before": {
+        "stage": "parse",
+        "error": "T01-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 417
+      }
+    },
+    {
+      "source_key": "T01X",
+      "pdf_sha256": "b452bff140942991b1dbfa3573a2db5ccc67825d91cccd0d7e8b0d79a7f6afef",
+      "before": {
+        "stage": "parse",
+        "error": "T01X-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 21
+      }
+    },
+    {
+      "source_key": "T02",
+      "pdf_sha256": "b1ba042f9f366a3f19b898f6277c8e3f2fe389dd5286353d40220b8d63346888",
+      "before": {
+        "stage": "parse",
+        "error": "T02-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 122
+      }
+    },
+    {
+      "source_key": "T02X",
+      "pdf_sha256": "63006d5d4cb2f003844406180fd4094789dea067d7b20b0705b7fb1eec0c9b2d",
+      "before": {
+        "stage": "parse",
+        "error": "T02X-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 33
+      }
+    },
+    {
+      "source_key": "T03",
+      "pdf_sha256": "33c393aca355e34921223d41b77039ef4318d0784bc1ac41568da50919e77c80",
+      "before": {
+        "stage": "parse",
+        "error": "T03-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 500
+      }
+    },
+    {
+      "source_key": "T04",
+      "pdf_sha256": "24fd13d65078a383a620f06557ffb9746187de50dbddb4a576e82138c960ebbf",
+      "before": {
+        "stage": "parse",
+        "error": "T04-timetable.pdf page 1: missing route code/title"
+      },
+      "after": {
+        "stage": "ok",
+        "directions": 2,
+        "trips": 166
+      }
+    }
+  ],
+  "printed_count_audit": [
+    {
+      "code": "101",
+      "errors": []
+    },
+    {
+      "code": "102",
+      "errors": []
+    },
+    {
+      "code": "103",
+      "errors": []
+    },
+    {
+      "code": "104",
+      "errors": []
+    },
+    {
+      "code": "105",
+      "errors": []
+    },
+    {
+      "code": "106",
+      "errors": []
+    },
+    {
+      "code": "107",
+      "errors": []
+    },
+    {
+      "code": "108",
+      "errors": []
+    },
+    {
+      "code": "109",
+      "errors": []
+    },
+    {
+      "code": "111",
+      "errors": []
+    },
+    {
+      "code": "113",
+      "errors": []
+    },
+    {
+      "code": "213",
+      "errors": []
+    },
+    {
+      "code": "214A",
+      "errors": []
+    },
+    {
+      "code": "214B",
+      "errors": []
+    },
+    {
+      "code": "214C",
+      "errors": []
+    },
+    {
+      "code": "215",
+      "errors": []
+    },
+    {
+      "code": "216",
+      "errors": []
+    },
+    {
+      "code": "223",
+      "errors": []
+    },
+    {
+      "code": "231",
+      "errors": []
+    },
+    {
+      "code": "233",
+      "errors": []
+    },
+    {
+      "code": "234",
+      "errors": []
+    },
+    {
+      "code": "235",
+      "errors": []
+    },
+    {
+      "code": "236",
+      "errors": []
+    },
+    {
+      "code": "237",
+      "errors": []
+    },
+    {
+      "code": "244",
+      "errors": []
+    },
+    {
+      "code": "245",
+      "errors": []
+    },
+    {
+      "code": "246",
+      "errors": []
+    },
+    {
+      "code": "260",
+      "errors": []
+    },
+    {
+      "code": "261",
+      "errors": []
+    },
+    {
+      "code": "262",
+      "errors": []
+    },
+    {
+      "code": "D01",
+      "errors": []
+    },
+    {
+      "code": "D02",
+      "errors": []
+    },
+    {
+      "code": "D03",
+      "errors": []
+    },
+    {
+      "code": "D04",
+      "errors": []
+    },
+    {
+      "code": "D05",
+      "errors": []
+    },
+    {
+      "code": "D08",
+      "errors": []
+    },
+    {
+      "code": "T01",
+      "errors": []
+    },
+    {
+      "code": "T01X",
+      "errors": []
+    },
+    {
+      "code": "T02",
+      "errors": []
+    },
+    {
+      "code": "T02X",
+      "errors": []
+    },
+    {
+      "code": "T03",
+      "errors": []
+    },
+    {
+      "code": "T04",
+      "errors": []
+    }
+  ],
+  "verification": {
+    "focused_tests_passed": 42,
+    "python_tests_passed": 86,
+    "integration_tests_skipped": 26,
+    "previous_canonical_outputs_unchanged": 41
+  }
+}
