@@ -5,6 +5,8 @@ import os
 
 import psycopg2.extras
 
+from .transactions import transaction
+
 from .adapters import DiscoveredSource, GabsAdapter
 from .repository import TimetableRepository
 
@@ -12,7 +14,7 @@ from .repository import TimetableRepository
 def reparse_captured(repository, source_key=None):
     adapter = GabsAdapter()
     repository.migrate_gabs_sections()
-    with repository.connection:
+    with transaction(repository.connection):
         with repository.connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
             cursor.execute('''SELECT sources.id AS source_id,sources.source_key,versions.*
                 FROM timetable_sources sources

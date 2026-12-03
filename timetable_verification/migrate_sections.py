@@ -4,18 +4,20 @@ import os
 
 import psycopg2.extras
 
+from .transactions import transaction
+
 from .canonical import content_sha256
 from .sections import review_summary, split_extraction
 
 
 def migrate_gabs_sections(repository):
     migrated = 0
-    with repository.connection:
+    with transaction(repository.connection):
         with repository.connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(hashtext('fika:timetable-publication'))")
             cursor.execute("SELECT * FROM timetable_sources WHERE operator='GABS' AND NOT section_mode ORDER BY id FOR UPDATE")
             for source in cursor.fetchall():
-                cursor.execute('''SELECT * FROM timetable_source_versions WHERE source_id=%s AND
+                cursor.execute('''SELECT id,extraction,approved_by,approved_at,review_note,published_at FROM timetable_source_versions WHERE source_id=%s AND
                     (id=%s OR id IN(SELECT timetable_source_version_id FROM trips WHERE timetable_source_id=%s))
                     ORDER BY id''', (source['id'], source['approved_version_id'], source['id']))
                 for document in cursor.fetchall():

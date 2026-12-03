@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
@@ -21,7 +22,9 @@ from .audit import (
     select_stratified_samples,
 )
 from .canonical import extraction_metadata, sha256_bytes
-from .diff import compare_extractions
+from .comparison_storage import comparison_summary, compression_enabled, prepare_comparison
+from .run_recovery import RunRecoveryMixin
+from .transactions import transaction
 
 
 DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "db" / "timetable_reliability.sql"
@@ -41,7 +44,7 @@ class StagedVersion:
     comparison: Mapping[str, Any]
 
 
-class TimetableRepository:
+class TimetableRepository(RunRecoveryMixin):
     def __init__(
         self,
         connection: Any,
@@ -49,11 +52,26 @@ class TimetableRepository:
         schema_path: Path = DEFAULT_SCHEMA_PATH,
         parser_version: str = PARSER_VERSION,
         import_version: str = IMPORT_VERSION,
+        connection_factory=None,
+        compressed_comparisons=None,
+        log=None,
     ) -> None:
         self.connection = connection
         self.schema_path = Path(schema_path)
         self.parser_version = parser_version
         self.import_version = import_version
+        self.compressed_comparisons = compression_enabled() if compressed_comparisons is None else compressed_comparisons
+        self.log = log
+        self._check_lock_held = False
+        if connection_factory is None and isinstance(connection, psycopg2.extensions.connection):
+            parameters = connection.get_dsn_parameters()
+            if connection.info.password:
+                parameters['password'] = connection.info.password
+            def connection_factory(**overrides):
+                settings = {**parameters, **overrides}
+                settings['options'] = parameters.get('options', '') + ' ' + overrides.get('options', '')
+                return psycopg2.connect(**settings)
+        self._connection_factory = connection_factory
 
     @classmethod
     def connect(
@@ -70,15 +88,15 @@ class TimetableRepository:
 
     def ensure_schema(self) -> None:
         sql = self.schema_path.read_text(encoding="utf-8")
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor() as cursor:
                 cursor.execute(sql)
 
     def assert_schema(self) -> None:
         """Runtime paths only verify migrations; DDL belongs to deployment."""
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor() as cursor:
-                cursor.execute("SELECT version FROM fika_schema_versions WHERE name='timetable_publication' AND version>=1")
+                cursor.execute("SELECT version FROM fika_schema_versions WHERE name='timetable_publication' AND version>=2")
                 if not cursor.fetchone():
                     raise RuntimeError('Run npm run migrate:timetables before the checker.')
 
@@ -94,7 +112,7 @@ class TimetableRepository:
         """Run the shared Node publication policy after all catalogue staging."""
         import os
         import subprocess
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor() as cursor:
                 cursor.execute("""UPDATE timetable_source_check_runs SET operator_results=
                     jsonb_set(operator_results,'{GABS}',%s::jsonb) WHERE id=%s""",
@@ -124,10 +142,10 @@ class TimetableRepository:
         return summary
 
     def start_check_run(self) -> int:
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor() as cursor:
                 cursor.execute(
-                    "INSERT INTO timetable_source_check_runs DEFAULT VALUES RETURNING id"
+                    "INSERT INTO timetable_source_check_runs (recovery_managed) VALUES (true) RETURNING id"
                 )
                 return int(cursor.fetchone()[0])
 
@@ -140,7 +158,7 @@ class TimetableRepository:
         operator_results: Mapping[str, Any],
         error: Optional[str] = None,
     ) -> None:
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor() as cursor:
                 cursor.execute(
                     """
@@ -154,7 +172,7 @@ class TimetableRepository:
                         sources_failed = %s,
                         operator_results = %s,
                         error = %s
-                    WHERE id = %s
+                    WHERE id = %s AND status = 'running'
                     """,
                     (
                         status,
@@ -170,7 +188,7 @@ class TimetableRepository:
                 )
 
     def fail_running_check(self, run_id: int, error: str) -> None:
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor() as cursor:
                 cursor.execute(
                     """
@@ -188,7 +206,7 @@ class TimetableRepository:
         parser_version: Optional[str] = None,
     ) -> Mapping[str, Any]:
         active_parser_version = parser_version or self.parser_version
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor(
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cursor:
@@ -238,7 +256,7 @@ class TimetableRepository:
     ) -> StagedVersion:
         active_parser_version = parser_version or self.parser_version
         metadata = extraction_metadata(extraction)
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor(
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cursor:
@@ -253,7 +271,8 @@ class TimetableRepository:
                 cursor.execute(
                     """
                     SELECT id, previous_version_id, pdf_sha256, content_sha256,
-                           extraction, comparison, review_status
+                           jsonb_build_object('pdf_bytes_changed_content_unchanged',
+                               comparison->'pdf_bytes_changed_content_unchanged') AS comparison, review_status
                     FROM timetable_source_versions
                     WHERE source_id = %s
                       AND pdf_sha256 = %s
@@ -552,9 +571,9 @@ class TimetableRepository:
                         outcome="unchanged",
                         comparison={"parser_only_equivalent": True},
                     )
-                comparison = compare_extractions(
+                comparison, evidence = prepare_comparison(
                     dict(baseline["extraction"]) if baseline else None,
-                    extraction,
+                    extraction, compressed=self.compressed_comparisons,
                 )
                 if source_row.get("status") == "withdrawn":
                     comparison = {
@@ -593,7 +612,7 @@ class TimetableRepository:
                                 http_etag = %s,
                                 http_last_modified = %s,
                                 previous_version_id = %s,
-                                comparison = %s,
+                                comparison = %s, comparison_gzip = NULL,
                                 review_status = 'superseded',
                                 review_note = 'Canonical timetable content unchanged; publication not required.'
                             WHERE id = %s
@@ -646,6 +665,8 @@ class TimetableRepository:
                             ),
                         )
                         version_id = int(cursor.fetchone()["id"])
+
+                    self.store_comparison(cursor, version_id, evidence, equivalent_comparison)
 
                     cursor.execute(
                         """
@@ -733,7 +754,7 @@ class TimetableRepository:
                             approved_by = NULL, approved_at = NULL,
                             review_note = NULL, published_at = NULL,
                             http_etag = %s, http_last_modified = %s,
-                            previous_version_id = %s, comparison = %s
+                            previous_version_id = %s, comparison = %s, comparison_gzip = NULL
                         WHERE id = %s
                         """,
                         (
@@ -783,6 +804,8 @@ class TimetableRepository:
                         ),
                     )
                     version_id = int(cursor.fetchone()["id"])
+
+                self.store_comparison(cursor, version_id, evidence, comparison)
 
                 previous_pending_id = source_row.get("pending_version_id")
                 if previous_pending_id and int(previous_pending_id) != version_id:
@@ -845,7 +868,7 @@ class TimetableRepository:
                             {
                                 "pdf_sha256": pdf_sha256,
                                 "content_sha256": content_sha256,
-                                "comparison": comparison,
+                                "comparison": comparison_summary(comparison),
                             }
                         ),
                     ),
@@ -856,6 +879,20 @@ class TimetableRepository:
                     outcome=outcome,
                     comparison=comparison,
                 )
+
+    def store_comparison(self, cursor, version_id, evidence, comparison, *, section=False):
+        if evidence is None:
+            return
+        started = time.monotonic()
+        archive = evidence.archive(comparison)
+        table = 'timetable_section_versions' if section else 'timetable_source_versions'
+        cursor.execute(f'UPDATE {table} SET comparison_gzip=%s WHERE id=%s',
+                       (psycopg2.Binary(archive), version_id))
+        if self.log:
+            self.log({'event': 'comparison_stored', 'version_id': version_id, 'section': section,
+                      'summary_bytes': len(json.dumps(comparison).encode()),
+                      'detail_bytes': evidence.uncompressed_bytes, 'gzip_bytes': len(archive),
+                      'duration_ms': int((time.monotonic()-started)*1000)})
 
     def stage_parse_failure(
         self,
@@ -890,7 +927,7 @@ class TimetableRepository:
             separators=(",", ":"),
         ).encode("utf-8")
         failure_content_sha256 = sha256_bytes(serialized)
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor(
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cursor:
@@ -903,7 +940,8 @@ class TimetableRepository:
                     raise LookupError(f"timetable source {source_id} does not exist")
                 cursor.execute(
                     """
-                    SELECT id, previous_version_id, content_sha256, extraction
+                    SELECT id, previous_version_id, content_sha256,
+                           jsonb_build_object('parse_error',extraction->'parse_error') AS extraction
                     FROM timetable_source_versions
                     WHERE source_id = %s AND pdf_sha256 = %s
                       AND parser_version = %s AND import_version = %s
@@ -961,7 +999,7 @@ class TimetableRepository:
                         UPDATE timetable_source_versions
                         SET previous_version_id = %s, last_downloaded_at = now(),
                             http_etag = %s, http_last_modified = %s,
-                            comparison = %s, review_status = 'pending'
+                            comparison = %s, comparison_gzip = NULL, review_status = 'pending'
                         WHERE id = %s
                         """,
                         (
@@ -1076,7 +1114,7 @@ class TimetableRepository:
         duration_ms: Optional[int] = None,
         error: Optional[str] = None,
     ) -> None:
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor() as cursor:
                 cursor.execute(
                     """
@@ -1107,7 +1145,7 @@ class TimetableRepository:
         operator: str,
         discovered_keys: Sequence[str],
     ) -> int:
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor(
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cursor:
@@ -1317,7 +1355,7 @@ class TimetableRepository:
         target_sample_size: int = DEFAULT_AUDIT_SAMPLE_SIZE,
     ) -> Mapping[str, Any]:
         week = iso_week_start()
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor(
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cursor:
@@ -1484,7 +1522,7 @@ class TimetableRepository:
         source_version_id: Optional[int] = None,
         actor: str = "system",
     ) -> None:
-        with self.connection:
+        with transaction(self.connection):
             with self.connection.cursor() as cursor:
                 cursor.execute(
                     """

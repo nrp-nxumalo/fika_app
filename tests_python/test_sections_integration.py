@@ -1,5 +1,6 @@
 """Real PostgreSQL + Node publisher tests. Set FIKA_SECTION_TEST_DSN to an isolated test database."""
 import copy
+import gzip
 import json
 import os
 import subprocess
@@ -14,6 +15,7 @@ from timetable_verification.adapters import DiscoveredSource
 from timetable_verification.repository import TimetableRepository
 from timetable_verification.migrate_sections import migrate_gabs_sections
 from timetable_verification.canonical import sha256_bytes
+from timetable_verification.diff import compare_extractions
 from timetable_verification.audit import build_extraction_candidates, reconcile_with_published
 from tests_python.test_sections import document_from_pages, page
 
@@ -65,6 +67,19 @@ class SectionDatabaseTest(unittest.TestCase):
             pdf_bytes=data,pdf_sha256=sha256_bytes(data),document=document,
             http_etag=None,http_last_modified=None,parser_version='test-sections/1')
         return source_id,result
+
+    def test_compressed_section_evidence_is_complete_and_replay_reuses_revision(self):
+        self.repository.compressed_comparisons = True
+        pages = [page('004901'), page('005001', 'BELLVILLE - KENRIDGE')]
+        self.stage(pages)
+        versions = self.rows('SELECT id,extraction,comparison,comparison_gzip FROM timetable_section_versions ORDER BY id')
+        self.assertEqual(len(versions), 2)
+        for version in versions:
+            expected = compare_extractions(None, version['extraction'])
+            self.assertEqual(json.loads(gzip.decompress(bytes(version['comparison_gzip']))), expected)
+            self.assertNotIn('added_times', version['comparison'])
+        self.stage(pages)
+        self.assertEqual(self.rows('SELECT id,extraction,comparison,comparison_gzip FROM timetable_section_versions ORDER BY id'), versions)
 
     def node(self, body, payload=None, succeeds=True):
         self.connection.commit()

@@ -334,6 +334,11 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+-- Additive evidence/recovery upgrade. Existing runs are deliberately unmanaged.
+ALTER TABLE timetable_source_versions ADD COLUMN IF NOT EXISTS comparison_gzip bytea;
+ALTER TABLE timetable_section_versions ADD COLUMN IF NOT EXISTS comparison_gzip bytea;
+ALTER TABLE timetable_source_check_runs ADD COLUMN IF NOT EXISTS recovery_managed boolean NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS fika_schema_versions (name text PRIMARY KEY,version integer NOT NULL);
-INSERT INTO fika_schema_versions(name,version) VALUES ('timetable_publication',1)
+INSERT INTO fika_schema_versions(name,version) VALUES ('timetable_publication',2)
   ON CONFLICT(name) DO UPDATE SET version=EXCLUDED.version;

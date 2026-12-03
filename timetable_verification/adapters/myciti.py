@@ -445,9 +445,12 @@ class MyCitiAdapter(OperatorAdapter):
         try:
             with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
                 for page_number, page in enumerate(pdf.pages, start=1):
-                    parsed = _page_data(page, page_number, source_name)
-                    if parsed:
-                        pages.append(parsed)
+                    try:
+                        parsed = _page_data(page, page_number, source_name)
+                        if parsed:
+                            pages.append(parsed)
+                    finally:
+                        page.close()
         except ParseError:
             raise
         except Exception as exc:

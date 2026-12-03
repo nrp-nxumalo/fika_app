@@ -14,6 +14,7 @@ from .audit import DEFAULT_AUDIT_SAMPLE_SIZE
 from .canonical import content_sha256, extraction_metadata, sha256_bytes
 from .http import DEFAULT_MIN_INTERVAL_SECONDS, PoliteRequester, RequestFailure
 from .repository import IncompleteCatalogueError, TimetableRepository
+from .transactions import database_unavailable
 
 
 def _env_float(name: str, default: float) -> float:
@@ -78,6 +79,25 @@ class DailyChecker:
 
     def run(self) -> Mapping[str, Any]:
         self.repository.assert_schema()
+        managed = hasattr(self.repository, 'acquire_check_lock')
+        if managed and not self.repository.acquire_check_lock():
+            if self.log:
+                self.log({'event': 'check_skipped', 'reason': 'already_running'})
+            return {'status': 'skipped', 'reason': 'already_running', 'operator_results': {}}
+        try:
+            if managed:
+                for abandoned in self.repository.reconcile_running_checks():
+                    self._log('check_reconciled', abandoned, status='failed', counts_incomplete=True)
+            return self._run_owned()
+        finally:
+            if managed:
+                try:
+                    self.repository.release_check_lock()
+                except Exception as cleanup:
+                    if self.log:
+                        self.log({'event': 'check_lock_release_failed', 'error': str(cleanup)})
+
+    def _run_owned(self) -> Mapping[str, Any]:
         if hasattr(self.repository, "migrate_gabs_sections"):
             self.repository.migrate_gabs_sections()
         run_id = self.repository.start_check_run()
@@ -90,6 +110,8 @@ class DailyChecker:
             "failed": 0,
         }
         operator_results: Dict[str, Any] = {}
+        self._operator_results = operator_results
+        self._failure = {}
         audit_failed = False
         try:
             for adapter in self.adapters:
@@ -110,6 +132,7 @@ class DailyChecker:
                             self._log("automation_failed", run_id, **timetable)
                     self._log("automation_finished", run_id, **compact_result(automation))
                 except Exception as exc:
+                    self._raise_if_database_unavailable(exc, stage='automation')
                     counts['failed'] += 1
                     operator_results['gabs_automation'] = {'failed': 1, 'error': str(exc)}
                     self._log("automation_failed", run_id, error=str(exc))
@@ -126,6 +149,7 @@ class DailyChecker:
                 # check as failed. Exceptions in audit planning remain fatal.
                 audit_failed = False
             except Exception as exc:
+                self._raise_if_database_unavailable(exc, stage='audit')
                 audit_failed = True
                 operator_results["weekly_audit"] = {
                     "status": "failed",
@@ -138,8 +162,8 @@ class DailyChecker:
                         check_run_id=run_id,
                         details={"error": str(exc)[:10000]},
                     )
-                except Exception:
-                    pass
+                except Exception as record_error:
+                    self._raise_if_database_unavailable(record_error, stage='audit_result')
 
             if counts["failed"] == 0 and not audit_failed:
                 status = "succeeded"
@@ -165,11 +189,22 @@ class DailyChecker:
             }
         except Exception as exc:
             self._log("check_failed", run_id, error=str(exc))
-            self.repository.fail_running_check(
-                run_id,
-                "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[:10000],
-            )
+            original = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[:10000]
+            try:
+                if hasattr(self.repository, 'finalize_failed_check'):
+                    self.repository.finalize_failed_check(run_id, original, counts=counts,
+                        operator_results=operator_results, failure=self._failure, log=self.log)
+                else:
+                    self.repository.fail_running_check(run_id, original)
+            except Exception as secondary:
+                self._log('run_finalization_pending', run_id, error=str(secondary))
             raise
+
+    def _raise_if_database_unavailable(self, error, **context):
+        if database_unavailable(error, getattr(self.repository, 'connection', None)):
+            self._failure = {**context, 'error_type': type(error).__name__,
+                             'error': str(error), 'commit_outcome': 'unknown'}
+            raise error
 
     def _check_operator(
         self,
@@ -188,6 +223,7 @@ class DailyChecker:
             "errors": [],
             "failure_counts": {},
         }
+        self._operator_results[adapter.operator] = result
         try:
             sources = adapter.discover(self.requester)
         except Exception as exc:
@@ -244,6 +280,7 @@ class DailyChecker:
                         self._log("section_parse_failed", run_id, operator=adapter.operator,
                                   source_key=source.source_key, url=source.url, **issue)
                     stage = "staging"
+                    staging_started = time.monotonic()
                     staged = self.repository.stage_document(
                         run_id=run_id, source=source, source_id=int(source_row["id"]),
                         pdf_bytes=response.body, pdf_sha256=pdf_hash, document=document,
@@ -251,6 +288,9 @@ class DailyChecker:
                         http_last_modified=response.headers.get("last-modified"),
                         parser_version=adapter.parser_version,
                     )
+                    self._log('source_staged', run_id, operator=adapter.operator,
+                              source_key=source.source_key, pdf_bytes=len(response.body),
+                              duration_ms=int((time.monotonic()-staging_started)*1000))
                     outcome = staged["outcome"]
                     counts[outcome] += 1
                     result[outcome] += 1
@@ -293,6 +333,7 @@ class DailyChecker:
                     stage = "parse"
                     raise
                 stage = "staging"
+                staging_started = time.monotonic()
                 staged = self.repository.stage_download(
                     run_id=run_id,
                     source=source,
@@ -305,6 +346,9 @@ class DailyChecker:
                     http_last_modified=response.headers.get("last-modified"),
                     parser_version=adapter.parser_version,
                 )
+                self._log('source_staged', run_id, operator=adapter.operator,
+                          source_key=source.source_key, pdf_bytes=len(response.body),
+                          duration_ms=int((time.monotonic()-staging_started)*1000))
                 counts[staged.outcome if staged.outcome == "unchanged" else "changed"] += 1
                 result[staged.outcome if staged.outcome == "unchanged" else "changed"] += 1
                 stage = "record_result"
@@ -328,6 +372,8 @@ class DailyChecker:
                 result["errors"].append(failure)
                 result["failure_counts"][stage] = result["failure_counts"].get(stage, 0) + 1
                 self._log("source_failed", run_id, operator=adapter.operator, **failure)
+                self._raise_if_database_unavailable(exc, source_key=source.source_key,
+                                                    operator=adapter.operator, stage=stage)
                 try:
                     self.repository.record_check_result(
                         run_id=run_id,
@@ -343,6 +389,11 @@ class DailyChecker:
                     result.setdefault("result_recording_errors", []).append(str(record_error))
                     self._log("result_recording_failed", run_id, operator=adapter.operator,
                               source_key=source.source_key, error=str(record_error))
+                    self._raise_if_database_unavailable(record_error, source_key=source.source_key,
+                                                        operator=adapter.operator, stage='record_result')
+            finally:
+                # Do not retain the previous route's extraction while parsing the next.
+                response = extraction = document = staged = None
 
         try:
             missing = self.repository.mark_missing_sources(
@@ -502,7 +553,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             if not args.database_url:
                 raise SystemExit("DATABASE_URL or --database-url is required")
-            repository = TimetableRepository.connect(args.database_url)
+            repository = TimetableRepository.connect(args.database_url, log=emit_log)
             result = DailyChecker(
                 repository=repository,
                 requester=requester,
@@ -515,7 +566,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 name: compact_result(details) for name, details in result["operator_results"].items()
             }}
         emit_log(result)
-        return 0 if result["status"] == "succeeded" else 1
+        return 0 if result["status"] in ("succeeded", "skipped") else 1
     finally:
         if repository is not None:
             repository.close()

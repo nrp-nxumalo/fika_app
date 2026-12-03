@@ -573,7 +573,10 @@ def _parse_pdf_timetables(
             lines: List[str] = []
             titles: List[str] = []
             for page in pdf.pages:
-                text = page.extract_text() or ""
+                try:
+                    text = page.extract_text() or ""
+                finally:
+                    page.close()
                 page_lines = text.splitlines()
                 lines.extend(page_lines)
                 for line in page_lines:

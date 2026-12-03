@@ -104,7 +104,12 @@ def sha256_bytes(value: bytes) -> str:
 
 
 def content_sha256(extraction: Dict[str, Any]) -> str:
-    return sha256_bytes(canonical_json_bytes(extraction))
+    validate_extraction(extraction)
+    digest = hashlib.sha256()
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    for chunk in encoder.iterencode(extraction):
+        digest.update(chunk.encode("utf-8"))
+    return digest.hexdigest()
 
 
 def validate_extraction(extraction: Dict[str, Any]) -> None:

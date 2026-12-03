@@ -3,13 +3,15 @@ import json
 
 import psycopg2.extras
 
+from .transactions import transaction
+
 from . import GABS_IMPORT_VERSION
 from .canonical import content_sha256, sha256_bytes
-from .diff import compare_extractions
+from .comparison_storage import prepare_comparison
 from .sections import review_summary
 
 
-def stage_sections(cursor, source_id, document_id, document):
+def stage_sections(cursor, source_id, document_id, document, repository):
     outcomes = {'changed': 0, 'unchanged': 0, 'failed': len(document['issues'])}
     seen = []
     for section in document['sections']:
@@ -23,7 +25,7 @@ def stage_sections(cursor, source_id, document_id, document):
         cursor.execute('SELECT withdrawn FROM timetable_review_controls WHERE timetable_number=%s', (number,))
         control = cursor.fetchone()
         held = bool(control and control['withdrawn'])
-        cursor.execute('SELECT * FROM timetable_section_versions WHERE id = ANY(%s::bigint[])',
+        cursor.execute('SELECT id,content_sha256,extraction FROM timetable_section_versions WHERE id = ANY(%s::bigint[])',
                        ([v for v in [row['approved_version_id'], row['pending_version_id']] if v],))
         versions = {v['id']: v for v in cursor.fetchall()}
         baseline = versions.get(row['approved_version_id'])
@@ -42,7 +44,9 @@ def stage_sections(cursor, source_id, document_id, document):
                     cursor.execute("UPDATE timetable_section_versions SET review_status='superseded' WHERE id=%s", (pending['id'],))
                 cursor.execute("UPDATE timetable_sections SET pending_version_id=NULL,status=CASE WHEN audit_review_required THEN 'changed_review_required' ELSE 'verified' END WHERE id=%s", (section_id,))
         else:
-            comparison = compare_extractions(baseline['extraction'] if baseline else None, extraction) if extraction else {'has_changes': True, 'parse_error': error}
+            comparison, evidence = prepare_comparison(baseline['extraction'] if baseline else None,
+                extraction, compressed=repository.compressed_comparisons) if extraction else (
+                    {'has_changes': True, 'parse_error': error}, None)
             if baseline and extraction and baseline['content_sha256'] != digest:
                 comparison['has_changes'] = True
             if pending:
@@ -54,6 +58,7 @@ def stage_sections(cursor, source_id, document_id, document):
                     psycopg2.extras.Json(extraction) if extraction else None, error, section['pages'],
                     psycopg2.extras.Json(comparison), psycopg2.extras.Json(review_summary(extraction))))
             version_id = cursor.fetchone()['id']
+            repository.store_comparison(cursor, version_id, evidence, comparison, section=True)
             cursor.execute("UPDATE timetable_sections SET pending_version_id=%s,status='changed_review_required' WHERE id=%s", (version_id, section_id))
             outcome = 'changed'
         cursor.execute('''INSERT INTO timetable_section_observations(section_version_id,document_version_id,source_pages)
@@ -78,7 +83,7 @@ def stage_sections(cursor, source_id, document_id, document):
 def stage_document(repository, *, run_id, source, source_id, pdf_bytes, pdf_sha256,
                    document, http_etag, http_last_modified, parser_version, downloaded_at=None):
     digest = sha256_bytes(json.dumps(document, sort_keys=True).encode())
-    with repository.connection:
+    with transaction(repository.connection):
         with repository.connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(hashtext('fika:timetable-publication'))")
             cursor.execute('SELECT * FROM timetable_sources WHERE id=%s FOR UPDATE', (source_id,))
@@ -102,7 +107,7 @@ def stage_document(repository, *, run_id, source, source_id, pdf_bytes, pdf_sha2
                 psycopg2.extras.Json(document),psycopg2.Binary(pdf_bytes),len(pdf_bytes),http_etag,http_last_modified,
                 psycopg2.extras.Json(document['issues']),downloaded_at,downloaded_at,route_name,directions,coverage,effective_date))
             document_id = cursor.fetchone()['id']
-            outcomes = stage_sections(cursor, source_id, document_id, document)
+            outcomes = stage_sections(cursor, source_id, document_id, document, repository)
             cursor.execute('''UPDATE timetable_sources SET current_pdf_sha256=%s,current_content_sha256=%s,
                 last_downloaded_at=COALESCE(%s::timestamptz,now()),parser_version=%s,import_version=%s,pending_version_id=%s,
                 route_name=%s,direction_names=%s,service_day_coverage=%s,source_effective_date=%s,

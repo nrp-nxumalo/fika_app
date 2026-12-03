@@ -104,7 +104,14 @@ def parse_gabs_document(source, pdf_bytes):
     source_name = Path(unquote(urlsplit(source.url).path)).name
     try:
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            scanned = scan_pages([page.extract_text() or '' for page in pdf.pages])
+            def page_texts():
+                for page in pdf.pages:
+                    try:
+                        text = page.extract_text() or ''
+                    finally:
+                        page.close()
+                    yield text
+            scanned = scan_pages(page_texts())
     except Exception as exc:
         raise ParseError(f'could not read GABS PDF {source_name}: {exc}') from exc
     results, issues, parsed = [], [], []

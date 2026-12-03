@@ -26,6 +26,7 @@ def captured_page(code="103"):
 
 def page_object(capture):
     return SimpleNamespace(
+        close=MagicMock(),
         extract_words=lambda: copy.deepcopy(capture["words"]),
         extract_tables=lambda: copy.deepcopy(capture["tables"]),
     )
@@ -42,6 +43,32 @@ def parse_capture(capture, code="103"):
 
 
 class MyCitiHeaderTest(unittest.TestCase):
+    def test_page_caches_are_released_before_next_page_even_on_failure(self):
+        for fail in [False, True]:
+            with self.subTest(fail=fail):
+                pages = [page_object(captured_page()), page_object(captured_page())]
+                pdf = MagicMock()
+                pdf.__enter__.return_value.pages = pages
+
+                def read_page(page, number, name):
+                    if number == 2:
+                        pages[0].close.assert_called_once()
+                        if fail:
+                            raise ParseError('invalid second page')
+                        return None
+                    return _page_data(page, number, name)
+
+                source = DiscoveredSource('MyCiti', '103', 'https://fixtures.test/103.pdf')
+                with patch('timetable_verification.adapters.myciti.pdfplumber.open', return_value=pdf), \
+                     patch('timetable_verification.adapters.myciti._page_data', side_effect=read_page):
+                    if fail:
+                        with self.assertRaisesRegex(ParseError, 'invalid second page'):
+                            MyCitiAdapter().parse_pdf(source, b'captured pages')
+                    else:
+                        MyCitiAdapter().parse_pdf(source, b'captured pages')
+                for page in pages:
+                    page.close.assert_called_once()
+
     def test_known_good_legacy_pdf_has_identical_canonical_content(self):
         data = base64.b64decode((FIXTURES / "myciti_242.pdf.b64").read_bytes())
         extraction = MyCitiAdapter().parse_pdf(

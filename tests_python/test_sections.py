@@ -12,6 +12,7 @@ def document_from_pages(pages, key='004901'):
     class Page:
         def __init__(self, text): self.text = text
         def extract_text(self): return self.text
+        def close(self): pass
     class PDF:
         def __enter__(self): self.pages = [Page(t) for t in pages]; return self
         def __exit__(self, *args): pass
