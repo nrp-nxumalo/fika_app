@@ -1777,6 +1777,7 @@ app.use('/admin/timetable-reliability', (req, res, next) => {
 app.get('/admin/timetable-reliability/jobs/:id', timetableReliabilityHandlers.job);
 app.get('/admin/timetable-reliability', timetableReliabilityHandlers.report);
 app.get('/admin/timetable-reliability/section-versions/:id/comparison', timetableReliabilityHandlers.sectionComparison);
+app.get('/admin/timetable-reliability/compare/:kind/:id', timetableReliabilityHandlers.compare);
 app.post('/admin/timetable-reliability/sections/:id/approve', timetableReliabilityForm, timetableReliabilityHandlers.approveSection);
 app.post('/admin/timetable-reliability/sections/:id/withdraw', timetableReliabilityForm, timetableReliabilityHandlers.withdrawSection);
 app.post('/admin/timetable-reliability/timetables/:number/approve', timetableReliabilityForm, timetableReliabilityHandlers.approveTimetable);

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizeQuery, reviewReturnUrl } = require('../lib/reliabilityReviewQueue');
+const { policySummary, reviewSnapshot } = require('../lib/gabsTimetablePolicy');
 const {
   actionToken,
   bulkApprovalIdentifier,
@@ -20,6 +21,25 @@ function reviewSource(id, overrides = {}) {
     pending_comparison: { has_changes: false, changed_time_count: 0, added_time_count: 0, removed_time_count: 0 },
     ...overrides };
 }
+
+// A Golden Arrow section row as the compact timetable-state query returns it.
+// The pending copy is identical to the approved one unless `time` changes its first departure.
+function gabsRow(number, { time = '06:00' } = {}) {
+  const version = (id, review_status, departure) => {
+    const days = ['monday'];
+    const extraction = { schema_version: 1, operator: 'GABS', source_key: number, publication_scope: 'service_days', effective_date: '2026-09-01',
+      routes: [{ code: number.slice(0, 4), name: 'A - B', directions: [{ code: number.slice(4), name: 'A - B', effective_date: '2026-09-01',
+        services: [{ label: 'Service', service_days: days, footnotes: [], trips: [{ service_days: days, footnote_markers: [],
+          times: [{ sequence: 0, stop_name: 'A', time: departure, raw_time: departure, stop_time_type: 'scheduled' },
+            { sequence: 1, stop_name: 'B', time: '07:00', raw_time: '07:00', stop_time_type: 'scheduled' }] }] }] }] }] };
+    return { id, content_sha256: `${id}-${departure}`, review_status, source_override: false, policy_summary: policySummary(extraction) };
+  };
+  return { id: Number(number), source_id: 1, timetable_number: number, catalogue_key: number, status: 'changed_review_required',
+    approved: version(Number(number) * 10 + 1, 'approved', '06:00'), pending: version(Number(number) * 10 + 2, 'pending', time),
+    control: {}, latest_check_outcome: 'changed', observed_in_check: true, document_issues: [] };
+}
+const gabsQuery = (rows, sql, params) => sql.includes('FROM timetable_sections s JOIN timetable_sources src')
+  ? { rows: structuredClone(rows.filter(row => params[1].includes(row.timetable_number))) } : null;
 
 function reviewPage(sources, query = {}, sectionGroups = []) {
   return renderAdminPage({ sources, query, sectionGroups, checkRuns: [], audit: null, samples: [] }, 'secret');
@@ -67,13 +87,15 @@ test('pagination preserves filters, supports page sizes and deterministic source
   assert.doesNotMatch(html, /sources\/26\/approve/);
 });
 
-test('bulk approval is signed for only the visible eligible source revisions', () => {
-  const sources = Array.from({ length: 12 }, (_, i) => reviewSource(i + 1));
+test('bulk approval is signed for every eligible source revision across pages and filters', () => {
+  const sources = [...Array.from({ length: 12 }, (_, i) => reviewSource(i + 1)),
+    reviewSource(13, { pending_source_effective_date: '2099-01-01' }), reviewSource(14, { operator: 'GABS' })];
   const html = reviewPage(sources, { source_page: '2' });
-  assert.match(html, /name="candidate_ids" value="\[11,12\]"/);
-  assert.match(html, /Approve and publish 2 unchanged routes on this page/);
+  assert.match(html, /name="candidate_ids" value="\[1,2,3,4,5,6,7,8,9,10,11,12,14\]"/);
+  assert.match(html, /Approve and publish all 13 unchanged timetables/);
   assert.match(html, new RegExp(actionToken('secret', 'bulk-approve-unchanged',
-    bulkApprovalIdentifier(getBulkUnchangedCandidates(sources.slice(10))))));
+    bulkApprovalIdentifier(getBulkUnchangedCandidates(sources)))));
+  assert.match(reviewPage(sources, { operator: 'MyCiti' }), /name="candidate_ids" value="\[1,2,3,4,5,6,7,8,9,10,11,12\]"[\s\S]*all 12 unchanged/);
 });
 
 test('route pagination keeps directions and duplicate evidence together', () => {
@@ -100,7 +122,7 @@ test('untrusted query parameters are bounded, escaped and cannot redirect away f
   assert.equal(normalizeQuery({ source_page: '-3', per_page: '100000', sort: ['ready'], q: {} }).source_page, '1');
   assert.equal(normalizeQuery({ per_page: '100000' }).per_page, '10');
   const html = reviewPage([], { q: '\"><script>alert(1)</script>' });
-  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /<script>alert/);
   assert.match(html, /&lt;script&gt;/);
   assert.ok(reviewReturnUrl('https://evil.example/?q=test').startsWith('/admin/timetable-reliability?'));
   assert.match(reviewReturnUrl('q=route&source_page=2'), /q=route.*source_page=2/);
@@ -116,6 +138,24 @@ test('scheduled routes retain their own date and cannot publish early', () => {
   assert.match(reviewPage([], { review: 'scheduled' }, groups), /1–1 of 1 routes/);
 });
 
+test('bulk approval also signs unchanged Golden Arrow timetables, but not ones with retimed trips', () => {
+  const group = (number, category) => ({ timetable_number: number, route_name: 'KHAYELITSHA - BELLVILLE',
+    decision: { state: 'eligible', category, snapshot: number.padEnd(64, 'f'), reasons: [], current_dates: ['2026-09-01'],
+      proposed_dates: ['2026-09-01'], families: ['weekday'], selected_version_ids: [] },
+    copies: [{ id: Number(number), version_id: 1, pending_version_id: 1, content_sha256: 'h', catalogue_key: number,
+      direction_name: 'To Bellville', status: 'changed_review_required' }] });
+  const groups = [group('004901', 'unchanged'), group('004902', 'times_or_dates')];
+  const sources = [reviewSource(1)];
+  const html = reviewPage(sources, {}, groups);
+  assert.match(html, /Approve and publish all 2 unchanged timetables/);
+  assert.match(html, /name="timetable_numbers" value="\[&quot;004901&quot;\]"/);
+  assert.match(html, /Golden Arrow timetable 004901 · To Bellville/);
+  assert.match(html, new RegExp(actionToken('secret', 'bulk-approve-unchanged', bulkApprovalIdentifier(getBulkUnchangedCandidates(sources),
+    [{ number: '004901', snapshot: '004901'.padEnd(64, 'f') }]))));
+  // Filters apply to Golden Arrow timetables too: the MyCiTi source no longer matches this search.
+  assert.match(reviewPage(sources, { q: '0049' }, groups), /Approve and publish the unchanged timetable</);
+});
+
 test('bulk selection rejects tampered, duplicate and stale visible candidates before publication', async () => {
   const sources = [reviewSource(1), reviewSource(2)];
   const database = { async query(sql) {
@@ -125,7 +165,7 @@ test('bulk selection rejects tampered, duplicate and stale visible candidates be
   } };
   const handlers = createTimetableReliabilityHandlers({ database, username: 'reviewer', password: 'secret' });
   const token = actionToken('secret', 'bulk-approve-unchanged', bulkApprovalIdentifier(getBulkUnchangedCandidates([sources[0]])));
-  for (const [ids, expected] of [['[1,2]', 409], ['[1,1]', 400], ['[3]', 409], ['{}', 400]]) {
+  for (const [ids, expected] of [['[1,2]', 409], ['[1,1]', 400], ['[3]', 409], ['{}', 400], ['[]', 400]]) {
     const response = { set() { return this; }, status(code) { this.code = code; return this; }, type() { return this; }, send() { return this; } };
     await handlers.bulkApproveUnchanged({ get: () => `Basic ${Buffer.from('reviewer:secret').toString('base64')}`,
       body: { candidate_ids: ids, token } }, response);
@@ -276,7 +316,7 @@ test('admin page offers a signed bulk action with the unchanged review note by d
 
   assert.match(html, /action="\/admin\/timetable-reliability\/sources\/bulk-approve-unchanged"/);
   assert.match(html, /value="unchanged"/);
-  assert.match(html, /Approve and publish 1 unchanged route/);
+  assert.match(html, /Approve and publish the unchanged timetable/);
   assert.match(html, new RegExp(actionToken(
     'secret',
     'bulk-approve-unchanged',
@@ -378,7 +418,9 @@ test('admin page quarantines parser failures without offering publication', () =
   assert.match(html, /Parser failed; publication is blocked/);
   assert.match(html, /&lt;unexpected layout&gt;/);
   assert.doesNotMatch(html, /Approve and publish<\/button>/);
-  assert.match(html, /captured PDF/);
+  assert.match(html, /New incoming PDF/);
+  assert.match(html, /data-compare="\/admin\/timetable-reliability\/compare\/source\/12\?view=pdf"/);
+  assert.doesNotMatch(html, /data-compare="\/admin\/timetable-reliability\/compare\/source\/12"/);
 });
 
 test('timetable review signs shared actions and links physical page evidence and copy differences', () => {
@@ -387,8 +429,15 @@ test('timetable review signs shared actions and links physical page evidence and
     decision:{state:'needs_review',snapshot:'b'.repeat(64),reasons:[],current_dates:['2026-08-01'],proposed_dates:['2026-09-01'],families:['weekday'],selected_version_ids:['20']},
     variants:[{copies:[{id:2,version_id:20,pending_version_id:20,content_sha256:'a'.repeat(64),
       catalogue_key:'005001',status:'changed_review_required',direction_name:'<Tafelsig>',
-      effective_date:'2026-09-01',evidence:[{document_version_id:5,pages:[1,2]}]}]}],
+      effective_date:'2026-09-01',evidence:[{document_version_id:5,pages:[1,2]}]},
+      {id:3,version_id:10,approved_version_id:10,content_sha256:'c'.repeat(64),catalogue_key:'004901',status:'verified',
+        evidence:[{document_version_id:6,pages:[3]}]},
+      {id:4,version_id:9,content_sha256:'d'.repeat(64),catalogue_key:'004902',status:'withdrawn',
+        evidence:[{document_version_id:7,pages:[4]}]}]}],
   }]}, 'secret');
+  assert.match(html, /versions\/5\/pdf#page=1"[^>]*>New incoming PDF/);
+  assert.match(html, /versions\/6\/pdf#page=3"[^>]*>Current live PDF/);
+  assert.match(html, /versions\/7\/pdf#page=4"[^>]*>Earlier PDF \(not live\)/);
   assert.match(html, /timetables\/004901\/approve/);
   assert.match(html, new RegExp(actionToken('secret','timetable-approve',`004901:${'b'.repeat(64)}`)));
   assert.match(html, /versions\/5\/pdf#page=1/);
@@ -441,7 +490,7 @@ test('route decisions show distinct timetable and catalogue dates without duplic
   assert.doesNotMatch(html, /sections\/\d+\/approve/);
 });
 
-test('a signed approval queues the exact decision and returns a status page without running publication', async () => {
+test('a signed approval queues the exact decision and stays on the review page without running publication', async () => {
   const calls=[];
   const database={async query(sql,params){
     calls.push({sql,params});
@@ -451,15 +500,75 @@ test('a signed approval queues the exact decision and returns a status page with
   }};
   const handler=createTimetableReliabilityHandlers({database,username:'reviewer',password:'secret'});
   const snapshot='a'.repeat(64);
+  const auth=`Basic ${Buffer.from('reviewer:secret').toString('base64')}`;
+  const body={snapshot,note:'Compared captured PDF',selected_version_id:'7',return_query:'q=0049&section_page=2',
+    token:actionToken('secret','timetable-approve',`004901:${snapshot}`)};
   const res={set(){return this;},redirect(code,url){this.code=code;this.url=url;}};
-  await handler.approveTimetable({get:()=>`Basic ${Buffer.from('reviewer:secret').toString('base64')}`,
-    params:{number:'004901'},body:{snapshot,note:'Compared captured PDF',selected_version_id:'7',
-      token:actionToken('secret','timetable-approve',`004901:${snapshot}`)}},res);
-  assert.equal(res.code,303);assert.equal(res.url,'/admin/timetable-reliability/jobs/42');
+  await handler.approveTimetable({get:()=>auth,params:{number:'004901'},body},res);
+  assert.equal(res.code,303);
+  assert.match(res.url,/^\/admin\/timetable-reliability\?q=0049&.*section_page=2&jobs=42#sections$/);
   const queued=calls.find(call=>call.sql.includes('INSERT INTO timetable_publication_jobs'));
-  assert.deepEqual(JSON.parse(queued.params[2]),{number:'004901',snapshot,reviewer:'reviewer',note:'Compared captured PDF',
+  assert.deepEqual(JSON.parse(queued.params[2][0]),{number:'004901',snapshot,reviewer:'reviewer',note:'Compared captured PDF',
     withdraw:false,restore:false,selectedVersionId:'7'});
   assert.ok(calls.every(call=>!call.sql.includes('CREATE TABLE')));
+  const inPlace={set(){return this;},status(code){this.code=code;return this;},json(value){this.body=value;return this;},
+    redirect(){throw Error('In-page decisions must not redirect');}};
+  await handler.approveTimetable({get:name=>name==='accept'?'application/json':auth,params:{number:'004901'},body},inPlace);
+  assert.equal(inPlace.code,202);
+  assert.deepEqual(inPlace.body,{jobs:[{id:42,status:'queued'}]});
+});
+
+test('bulk approval queues unchanged MyCiTi sources and Golden Arrow timetables in bounded batches with one statement', async () => {
+  const sources = Array.from({ length: 30 }, (_, i) => reviewSource(i + 1));
+  const sections = [gabsRow('004901')];
+  const inserts = [];
+  const database = { async query(sql, params) {
+    if (sql.includes('fika_schema_versions')) return { rows: [{ version: 2 }] };
+    if (sql.includes('FROM timetable_sources AS sources')) return { rows: sources };
+    if (sql.includes('INSERT INTO timetable_publication_jobs')) {
+      inserts.push(params[2].map(payload => JSON.parse(payload)));
+      return { rows: params[2].map((_, i) => ({ id: String(101 + i), status: 'queued' })) };
+    }
+    const gabs = gabsQuery(sections, sql, params);
+    if (gabs) return gabs;
+    throw Error('Bulk approval must not execute timetable writes');
+  } };
+  const handler = createTimetableReliabilityHandlers({ database, username: 'reviewer', password: 'secret' });
+  const response = { set() { return this; }, status(code) { this.code = code; return this; }, json(value) { this.body = value; return this; } };
+  const auth = `Basic ${Buffer.from('reviewer:secret').toString('base64')}`;
+  const timetables = [{ number: '004901', snapshot: reviewSnapshot(sections, {}) }];
+  await handler.bulkApproveUnchanged({ get: name => name === 'accept' ? 'application/json' : auth, body: {
+    candidate_ids: JSON.stringify(sources.map(source => source.id)), timetable_numbers: '["004901"]', note: 'unchanged',
+    token: actionToken('secret', 'bulk-approve-unchanged', bulkApprovalIdentifier(getBulkUnchangedCandidates(sources), timetables)) } }, response);
+  assert.equal(response.code, 202);
+  assert.deepEqual(response.body.jobs.map(job => job.id), [101, 102]);
+  // One INSERT queues every batch, so a failure cannot leave some batches queued.
+  assert.equal(inserts.length, 1);
+  assert.deepEqual(inserts[0].map(job => job.candidates.map(candidate => candidate.sourceId)),
+    [Array.from({ length: 25 }, (_, i) => i + 1), [26, 27, 28, 29, 30]]);
+  assert.deepEqual(inserts[0].map(job => job.timetables), [[], timetables]);
+});
+
+test('bulk approval rejects a Golden Arrow timetable whose times changed after the page was signed', async () => {
+  const row = gabsRow('004902', { time: '06:05' });
+  let queued = false;
+  const database = { async query(sql, params) {
+    if (sql.includes('fika_schema_versions')) return { rows: [{ version: 2 }] };
+    if (sql.includes('INSERT INTO timetable_publication_jobs')) { queued = true; return { rows: [{ id: '1', status: 'queued' }] }; }
+    const gabs = gabsQuery([row], sql, params);
+    if (gabs) return gabs;
+    throw Error('Unexpected query');
+  } };
+  const handler = createTimetableReliabilityHandlers({ database, username: 'reviewer', password: 'secret' });
+  const auth = `Basic ${Buffer.from('reviewer:secret').toString('base64')}`;
+  const token = actionToken('secret', 'bulk-approve-unchanged', bulkApprovalIdentifier([], [{ number: '004902', snapshot: reviewSnapshot([row], {}) }]));
+  for (const [numbers, expected] of [['["004902"]', 409], ['["49"]', 400]]) {
+    const response = { set() { return this; }, status(code) { this.code = code; return this; }, type() { return this; }, send() { return this; },
+      json() { return this; }, redirect() { return this; } };
+    await handler.bulkApproveUnchanged({ get: () => auth, body: { candidate_ids: '[]', timetable_numbers: numbers, token } }, response);
+    assert.equal(response.code, expected);
+  }
+  assert.equal(queued, false);
 });
 
 test('publishing status is authenticated, escapes errors and refreshes only unfinished jobs', async () => {
@@ -475,4 +584,10 @@ test('publishing status is authenticated, escapes errors and refreshes only unfi
   assert.equal(running.headers.Refresh,'2');assert.match(running.body,/Publishing timetable/);
   state='failed';const failed=response();await handler.job({get:()=>auth,params:{id:'42'}},failed);
   assert.equal(failed.headers.Refresh,undefined);assert.match(failed.body,/&lt;failed&gt;/);
+  const json=Object.assign(response(),{json(v){this.body=v;return this;}});
+  await handler.job({get:name=>name==='accept'?'application/json':auth,params:{id:'42'}},json);
+  assert.deepEqual(json.body,{id:42,status:'failed',label:'Publishing failed',done:true,error:'<failed>',items:1});
+  state='running';const polling=Object.assign(response(),{json(v){this.body=v;return this;}});
+  await handler.job({get:name=>name==='accept'?'application/json':auth,params:{id:'42'}},polling);
+  assert.equal(polling.body.done,false);assert.equal(polling.headers.Refresh,undefined);
 });
