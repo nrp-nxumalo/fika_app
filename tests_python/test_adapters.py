@@ -8,11 +8,13 @@ from timetable_verification.adapters import DiscoveredSource, GabsAdapter, MyCit
 from timetable_verification.adapters.base import ParseError
 from timetable_verification.adapters.gabs import (
     GABS_CATALOGUE_HEADERS,
+    _catalogue_sources,
     _deduplicate_identical_timetables,
     _footnote_service_days,
     _merge_stop_sequences,
     _select_preferred_source,
     _source_key_from_pdf_url,
+    normalize_source_key,
 )
 from timetable_verification.adapters.myciti import _direction_details, source_key_from_url
 
@@ -82,6 +84,22 @@ class AdapterUnitTest(unittest.TestCase):
         self.assertEqual(selected.url, newer.url)
         self.assertEqual(selected.alternate_urls, (older.url,))
         self.assertIn("2 official PDF URLs", selected.discovery_warnings[0])
+
+    def test_holiday_pdf_listed_under_a_timetable_number_is_checked_as_its_own_document(self):
+        def card(name):
+            return DiscoveredSource("GABS", "000401", f"https://operator.test/PDF/{name}")
+        sources = _catalogue_sources([
+            card("ATLANTIS___CAPE_TOWN___PH_20261216_000401.pdf"),
+            card("ATLANTIS___KILLARNEY___PH_20261225_000401.pdf"),
+            card("ATLANTIS___CAPE_TOWN_from_20261109_to_99999999_000401.pdf"),
+            # "PHILIPPI" in a route name is not a holiday PDF.
+            card("NYANGA___PHILIPPI_from_20261123_to_99999999_000401.pdf"),
+        ])
+        self.assertEqual([(s.source_key, Path(s.url).name) for s in sources], [
+            ("000401", "NYANGA___PHILIPPI_from_20261123_to_99999999_000401.pdf"),
+            ("000401-PH", "ATLANTIS___KILLARNEY___PH_20261225_000401.pdf"),
+        ])
+        self.assertEqual(normalize_source_key(sources[1].source_key), "000401")
 
     def test_only_semantically_identical_duplicate_sections_are_coalesced(self):
         section = {

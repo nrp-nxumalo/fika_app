@@ -12,7 +12,7 @@ import psycopg2
 import psycopg2.extras
 
 from timetable_verification.adapters import DiscoveredSource
-from timetable_verification.repository import TimetableRepository
+from timetable_verification.repository import IncompleteCatalogueError, TimetableRepository
 from timetable_verification.migrate_sections import migrate_gabs_sections
 from timetable_verification.canonical import sha256_bytes
 from timetable_verification.diff import compare_extractions
@@ -468,6 +468,31 @@ class SectionDatabaseTest(unittest.TestCase):
         self.assertEqual(self.published_families(), {'weekday': '06:05', 'public_holiday': '08:15'})
         statuses = [r['review_status'] for r in self.rows('SELECT review_status FROM timetable_section_versions ORDER BY id')]
         self.assertEqual(statuses, ['superseded', 'superseded', 'approved'])
+
+    def test_unlisted_holiday_document_keeps_its_service_and_blocks_nothing(self):
+        regular, _ = self.stage([services_page()]); self.decide()
+        holiday, _ = self.stage([services_page(times={'PUBLIC HOLIDAYS': '08:00'}, date='2026/09/24')], key='004901-PH')
+        self.assertEqual(self.rows('SELECT source_effective_date::text AS d FROM timetable_sources WHERE id=%s',
+            (holiday,))[0]['d'], '2026-09-24')
+        self.decide()
+        self.assertEqual(self.published_families(), {'weekday': '06:00', 'public_holiday': '08:00'})
+        # The next catalogue lists only the regular PDF, now with a retimed trip.
+        self.run_id = self.repository.start_check_run()
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05'})]); self.check_evidence(regular)
+        self.assertEqual(self.repository.mark_missing_sources(run_id=self.run_id, operator='GABS',
+            discovered_keys=['004901']), 0)
+        result = self.automate()
+        self.assertEqual((result['automatic'], result['failed']), (1, 0), result)
+        self.assertEqual(self.published_families(), {'weekday': '06:05', 'public_holiday': '08:00'})
+
+    def test_holiday_documents_neither_trip_nor_mask_the_catalogue_coverage_guard(self):
+        keys = [f'0{n}01' for n in range(100, 110)]
+        holidays = [key + '-PH' for key in keys]
+        for key in keys + holidays:
+            self.repository.upsert_discovered_source(DiscoveredSource('GABS', key, f'https://example.test/{key}.pdf'))
+        self.assertEqual(self.repository.mark_missing_sources(run_id=self.run_id, operator='GABS', discovered_keys=keys), 0)
+        with self.assertRaises(IncompleteCatalogueError):
+            self.repository.mark_missing_sources(run_id=self.run_id, operator='GABS', discovered_keys=keys[:5] + holidays)
 
     def test_withdrawal_removes_service_kept_from_an_older_revision(self):
         self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:00', 'PUBLIC HOLIDAYS': '08:00'})]); self.decide()

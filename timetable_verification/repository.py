@@ -13,6 +13,7 @@ import psycopg2.extras
 
 from . import GABS_IMPORT_VERSION, IMPORT_VERSION, PARSER_VERSION
 from .adapters.base import DiscoveredSource
+from .adapters.gabs import HOLIDAY_SOURCE_SUFFIX
 from .audit import (
     DEFAULT_AUDIT_SAMPLE_SIZE,
     build_extraction_candidates,
@@ -1150,16 +1151,24 @@ class TimetableRepository(RunRecoveryMixin):
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cursor:
                 unique_discovered_keys = sorted(set(discovered_keys))
+                # Holiday-only PDFs are listed only around public holidays, so
+                # their absence is neither a missing source nor a sign of an
+                # incomplete crawl. Their approved service stays published.
+                holiday_keys = "%" + HOLIDAY_SOURCE_SUFFIX
                 cursor.execute(
                     """
                     SELECT count(*) AS known_count
                     FROM timetable_sources
                     WHERE operator = %s AND status <> 'withdrawn'
+                      AND source_key NOT LIKE %s
                     """,
-                    (operator,),
+                    (operator, holiday_keys),
                 )
                 known_count = int(cursor.fetchone()["known_count"])
-                discovered_count = len(unique_discovered_keys)
+                discovered_count = len([
+                    key for key in unique_discovered_keys
+                    if not key.endswith(HOLIDAY_SOURCE_SUFFIX)
+                ])
                 coverage_ratio = (
                     discovered_count / known_count if known_count else 1.0
                 )
@@ -1203,10 +1212,11 @@ class TimetableRepository(RunRecoveryMixin):
                         WHERE operator = %s
                           AND status <> 'withdrawn'
                           AND NOT (source_key = ANY(%s::text[]))
+                          AND source_key NOT LIKE %s
                         ORDER BY source_key
                         FOR UPDATE
                         """,
-                        (operator, unique_discovered_keys),
+                        (operator, unique_discovered_keys, holiday_keys),
                     )
                     missing = list(cursor.fetchall())
                 for source in missing:

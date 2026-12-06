@@ -120,6 +120,14 @@ test('all relevant copies must be freshly captured, including lower-priority sou
   }
   // A successfully observed section can coexist with a failed sibling section.
   assert.equal(evaluate([{ ...row(), latest_check_outcome: 'failed', observed_in_check: true }]).automatic, true);
+  // A holiday PDF the catalogue no longer lists keeps its approved service without blocking.
+  const holiday = { ...row(version(3, { days: ['public_holiday'] }), null), id: 2, latest_check_run_id: 6,
+    observed_in_check: false, latest_check_outcome: 'unchanged' };
+  holiday.approved = { ...holiday.approved, section_id: 2, catalogue_key: '004901-PH', review_status: 'approved' };
+  holiday.catalogue_key = '004901-PH';
+  assert.equal(evaluate([row(), holiday]).automatic, true);
+  assert.equal(evaluate([row(), { ...holiday, catalogue_key: '004901' }]).automatic, false);
+  assert.equal(evaluate([row(), { ...holiday, pending: { ...version(4, { days: ['public_holiday'] }), section_id: 2 } }]).automatic, false);
 });
 
 test('identical copies share one decision and compact summaries give the same result', () => {

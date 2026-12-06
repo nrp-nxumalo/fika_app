@@ -5,6 +5,7 @@ from __future__ import annotations
 import heapq
 import io
 import re
+from dataclasses import replace
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
@@ -65,6 +66,9 @@ _FILE_EFFECTIVE_DATE_RE = re.compile(
     r"(?:_from_|_PH_)(\d{4})(\d{2})(\d{2})(?:_|\.)",
     re.IGNORECASE,
 )
+_HOLIDAY_FILE_RE = re.compile(r"_PH_\d{8}(?:_|\.)", re.IGNORECASE)
+# Catalogue key suffix of a holiday-only PDF listed under a regular timetable number.
+HOLIDAY_SOURCE_SUFFIX = "-PH"
 _RESULT_RE = re.compile(r"Results\s+for\s+([A-Za-z]+)\s+(\d+)", re.IGNORECASE)
 _HEADER_RE = re.compile(
     r"(MONDAYS TO FRIDAYS|SATURDAYS|SUNDAYS|PUBLIC HOLIDAYS).*?"
@@ -135,6 +139,24 @@ def _select_preferred_source(
         alternate_urls=alternate_urls,
         discovery_warnings=(warning,),
     )
+
+
+def _catalogue_sources(discovered: Sequence[DiscoveredSource]) -> List[DiscoveredSource]:
+    """One source per catalogue document, using each document's newest PDF.
+
+    Golden Arrow lists a holiday-only PDF under the same timetable number as
+    the regular PDF. Both are checked: the holiday PDF is its own document,
+    keyed with HOLIDAY_SOURCE_SUFFIX, and its sections join the same timetable
+    numbers as the regular PDF's sections.
+    """
+    by_key: Dict[str, List[DiscoveredSource]] = {}
+    for source in discovered:
+        holiday = _HOLIDAY_FILE_RE.search(Path(unquote(urlsplit(source.url).path)).name)
+        key = source.source_key + HOLIDAY_SOURCE_SUFFIX if holiday else source.source_key
+        by_key.setdefault(key, []).append(replace(source, source_key=key))
+    if not by_key:
+        raise DiscoveryError("GABS catalogue contained no timetable sources")
+    return [_select_preferred_source(by_key[key]) for key in sorted(by_key)]
 
 
 class _CatalogueParser(HTMLParser):
@@ -860,16 +882,7 @@ class GabsAdapter(OperatorAdapter):
                 )
             _validate_catalogue_page(current, page_id)
             discovered.extend(current.sources)
-
-        by_key: Dict[str, List[DiscoveredSource]] = {}
-        for source in discovered:
-            by_key.setdefault(source.source_key, []).append(source)
-        if not by_key:
-            raise DiscoveryError("GABS catalogue contained no timetable sources")
-        return [
-            _select_preferred_source(by_key[source_key])
-            for source_key in sorted(by_key)
-        ]
+        return _catalogue_sources(discovered)
 
     def parse_document(self, source: DiscoveredSource, pdf_bytes: bytes) -> Dict[str, Any]:
         from timetable_verification.sections import parse_gabs_document
@@ -906,6 +919,7 @@ __all__ = [
     "GABS_CATALOGUE_URL",
     "GABS_CATALOGUE_HEADERS",
     "GabsAdapter",
+    "HOLIDAY_SOURCE_SUFFIX",
     "SERVICE_DAY_MAP",
     "normalize_source_key",
 ]

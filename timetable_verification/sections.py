@@ -129,7 +129,8 @@ def scan_pages(pages):
 
 def parse_gabs_document(source, pdf_bytes):
     from .adapters.gabs import (_canonical_service, _effective_date_from_source_name,
-                               _parse_timetable_lines, _resolve_headerless_timetables)
+                               _parse_timetable_lines, _resolve_headerless_timetables,
+                               normalize_source_key)
     source_name = Path(unquote(urlsplit(source.url).path)).name
     try:
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
@@ -195,8 +196,9 @@ def parse_gabs_document(source, pdf_bytes):
             by_number[number] = result
     if not by_number and not issues:
         issues.append({'timetable_number': None, 'pages': [], 'error': 'no GABS timetables were parsed'})
-    if len(source.source_key) == 6 and source.source_key not in by_number:
+    catalogue_number = normalize_source_key(source.source_key)
+    if len(catalogue_number) == 6 and catalogue_number not in by_number:
         issues.append({'timetable_number': None, 'pages': [],
-                       'error': f'catalogue timetable {source.source_key} is absent from this PDF'})
+                       'error': f'catalogue timetable {catalogue_number} is absent from this PDF'})
     return {'sections': [by_number[k] for k in sorted(by_number)], 'issues': issues,
             'complete': not issues and not any(s.get('error') for s in by_number.values())}

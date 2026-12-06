@@ -6,6 +6,7 @@ import psycopg2.extras
 from .transactions import transaction
 
 from . import GABS_IMPORT_VERSION
+from .adapters.gabs import normalize_source_key
 from .canonical import content_sha256, sha256_bytes
 from .comparison_storage import prepare_comparison
 from .sections import live_baseline, review_summary
@@ -98,7 +99,8 @@ def stage_document(repository, *, run_id, source, source_id, pdf_bytes, pdf_sha2
             route_name = parent['route_name'] or next(iter(names), source.route_name_hint)
             directions = [d['name'] for e in valid for r in e['routes'] for d in r['directions']] or parent['direction_names']
             coverage = sorted({day for e in valid for r in e['routes'] for d in r['directions'] for s in d['services'] for day in s['service_days']}) or parent['service_day_coverage']
-            effective_date = next((e['effective_date'] for e in valid if e['source_key'] == source.source_key), None)
+            number = normalize_source_key(source.source_key)
+            effective_date = next((e['effective_date'] for e in valid if e['source_key'] == number), None)
             cursor.execute('''INSERT INTO timetable_source_versions(source_id,previous_version_id,
                 pdf_sha256,content_sha256,source_url,parser_version,import_version,extraction,
                 pdf_bytes,pdf_size_bytes,http_etag,http_last_modified,document_issues,
