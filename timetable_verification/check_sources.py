@@ -122,6 +122,20 @@ class DailyChecker:
                           **compact_result(result))
 
             gabs_result = operator_results.get('GABS')
+            # A fallback for the publication worker. It does not depend on this
+            # check's catalogue, and runs first so reviews compare with live service.
+            if gabs_result is not None and hasattr(self.repository, 'publish_scheduled_timetables'):
+                try:
+                    scheduled = self.repository.publish_scheduled_timetables()
+                    operator_results['scheduled_publication'] = scheduled
+                    counts['failed'] += len(scheduled.get('failed', []))
+                    self._log("scheduled_publication_finished", run_id, **scheduled)
+                except Exception as exc:
+                    self._raise_if_database_unavailable(exc, stage='scheduled_publication')
+                    counts['failed'] += 1
+                    operator_results['scheduled_publication'] = {'published': [], 'failed': [], 'error': str(exc)}
+                    self._log("scheduled_publication_failed", run_id, error=str(exc))
+
             if gabs_result is not None and hasattr(self.repository, 'review_gabs_timetables'):
                 try:
                     automation = self.repository.review_gabs_timetables(run_id, gabs_result)

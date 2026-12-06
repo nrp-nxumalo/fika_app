@@ -557,6 +557,31 @@ class SectionDatabaseTest(unittest.TestCase):
         self.assertEqual(self.publish_scheduled('2099-01-01T00:01:00+02:00')['published'], [])
         self.assertEqual(self.published_families(), {'weekday': '06:10'})
 
+    def test_daily_check_publishes_approvals_in_advance_the_worker_missed(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        self.stage([services_page()]); self.decide()
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05'}, date='2099/01/01')]); self.decide()
+        # The real cron gets its schema through the connection configuration.
+        connection = psycopg2.connect(os.environ['FIKA_SECTION_TEST_DSN'], options='-csearch_path=' + self.schema)
+        repository = TimetableRepository(connection)
+        try:
+            self.assertEqual(repository.publish_scheduled_timetables(), {'published': [], 'failed': []})
+            self.assertEqual(self.published_families(), {'weekday': '06:00'})
+            # The effective date arrives while the worker is stopped: bring the
+            # waiting revision's dates forward to today in Johannesburg.
+            today = datetime.now(ZoneInfo('Africa/Johannesburg')).date().isoformat()
+            self.rows('''UPDATE timetable_section_versions SET publish_on=%(d)s::date,
+                extraction=jsonb_set(jsonb_set(extraction,'{effective_date}',to_jsonb(%(d)s::text)),
+                  '{routes,0,directions,0,effective_date}',to_jsonb(%(d)s::text)),
+                policy_summary=jsonb_set(policy_summary,'{effective_date}',to_jsonb(%(d)s::text))
+                WHERE publish_on IS NOT NULL''', {'d': today})
+            self.assertEqual(repository.publish_scheduled_timetables(), {'published': ['004901'], 'failed': []})
+            self.assertEqual(self.published_families(), {'weekday': '06:05'})
+            self.assertEqual(repository.publish_scheduled_timetables(), {'published': [], 'failed': []})
+        finally:
+            connection.close()
+
     def test_publication_error_rolls_back_all_identical_copies(self):
         source, _ = self.stage([page('004901')]); self.decide()
         self.stage([page('004901',raw='06:05a')]); self.check_evidence(source)

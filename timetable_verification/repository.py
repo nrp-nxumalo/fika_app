@@ -112,13 +112,27 @@ class TimetableRepository(RunRecoveryMixin):
     def review_gabs_timetables(self, run_id, operator_result):
         """Run the shared Node publication policy after all catalogue staging."""
         import os
-        import subprocess
         with transaction(self.connection):
             with self.connection.cursor() as cursor:
                 cursor.execute("""UPDATE timetable_source_check_runs SET operator_results=
                     jsonb_set(operator_results,'{GABS}',%s::jsonb) WHERE id=%s""",
                     (json.dumps(operator_result), run_id))
         publish = os.environ.get('GABS_AUTO_APPROVE', '0') == '1'
+        return self._run_node_script('GABS review runner', f'--run-id={run_id}',
+                                     '--publish' if publish else '--record-only')
+
+    def publish_scheduled_timetables(self):
+        """Publish timetables approved in advance whose effective date has arrived.
+
+        The publication worker normally does this within a minute of midnight;
+        the daily check repeats it in case the worker was not running.
+        """
+        return self._run_node_script('Scheduled timetable publisher', '--publish-scheduled')
+
+    def _run_node_script(self, label, *args):
+        """Run scripts/review-gabs-timetables.js on this database and return its JSON summary."""
+        import os
+        import subprocess
         config = self.connection.get_dsn_parameters()
         node_config = {key: config[key] for key in ('host', 'port', 'user', 'options') if config.get(key)}
         node_config['database'] = config.get('dbname')
@@ -129,17 +143,16 @@ class TimetableRepository(RunRecoveryMixin):
         if config.get('sslmode') in ('require', 'verify-ca', 'verify-full'):
             node_config['ssl'] = True
         result = subprocess.run(
-            ['node', 'scripts/review-gabs-timetables.js', f'--run-id={run_id}',
-             '--publish' if publish else '--record-only'],
+            ['node', 'scripts/review-gabs-timetables.js', *args],
             cwd=DEFAULT_SCHEMA_PATH.parents[1],
             env={**os.environ, 'FIKA_GABS_DATABASE_CONFIG': json.dumps(node_config)},
             capture_output=True, text=True, timeout=1800, check=False)
         try:
             summary = json.loads(result.stdout)
         except (ValueError, TypeError) as exc:
-            raise RuntimeError('GABS review runner failed: ' + result.stderr[-2000:]) from exc
+            raise RuntimeError(f'{label} failed: ' + result.stderr[-2000:]) from exc
         if result.returncode and not summary.get('failed'):
-            raise RuntimeError('GABS review runner failed: ' + result.stderr[-2000:])
+            raise RuntimeError(f'{label} failed: ' + result.stderr[-2000:])
         return summary
 
     def start_check_run(self) -> int:

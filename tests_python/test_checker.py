@@ -269,6 +269,9 @@ class DailyCheckerTest(unittest.TestCase):
     def test_automation_runs_after_staging_and_before_audit(self):
         order = []
         class Repository(FakeRepository):
+            def publish_scheduled_timetables(self):
+                order.append('scheduled')
+                return {'published': [], 'failed': []}
             def review_gabs_timetables(self, run_id, operator_result):
                 self.asserted_count = len(self.staged)
                 order.append('automation')
@@ -279,7 +282,7 @@ class DailyCheckerTest(unittest.TestCase):
         repository = Repository()
         result = DailyChecker(repository=repository, requester=FakeRequester(),
             adapters=[FakeAdapter('GABS'), FakeAdapter('MyCiti')]).run()
-        self.assertEqual(order, ['automation', 'audit'])
+        self.assertEqual(order, ['scheduled', 'automation', 'audit'])
         self.assertEqual(repository.asserted_count, 2)
         self.assertEqual(result['operator_results']['gabs_automation']['automatic'], 1)
 
@@ -292,6 +295,23 @@ class DailyCheckerTest(unittest.TestCase):
         self.assertEqual(result['status'], 'partial_failure')
         self.assertIn('weekly_audit', result['operator_results'])
         self.assertEqual(result['operator_results']['gabs_automation']['failed'], 1)
+
+    def test_scheduled_publication_runs_without_a_catalogue_and_failures_need_attention(self):
+        class Repository(FakeRepository):
+            def publish_scheduled_timetables(self):
+                return {'published': ['004901'], 'failed': ['005001']}
+        offline = DailyChecker(repository=Repository(), requester=FakeRequester(),
+            adapters=[FakeAdapter('GABS', discovery_error=RuntimeError('offline'))]).run()
+        self.assertEqual(offline['operator_results']['scheduled_publication']['published'], ['004901'])
+        healthy = DailyChecker(repository=Repository(), requester=FakeRequester(), adapters=[FakeAdapter('GABS')]).run()
+        self.assertEqual((healthy['status'], healthy['counts']['failed']), ('partial_failure', 1))
+        class Broken(FakeRepository):
+            def publish_scheduled_timetables(self):
+                raise RuntimeError('publisher unavailable')
+        broken = DailyChecker(repository=Broken(), requester=FakeRequester(), adapters=[FakeAdapter('GABS')]).run()
+        self.assertEqual(broken['status'], 'partial_failure')
+        self.assertEqual(broken['operator_results']['scheduled_publication']['error'], 'publisher unavailable')
+        self.assertIn('weekly_audit', broken['operator_results'])
 
 
 if __name__ == "__main__":

@@ -147,6 +147,13 @@ test('future revisions can be approved in advance and show when they publish', (
   assert.match(scheduled, /An approved revision publishes automatically on 2099-01-01\. The current timetable stays live until then\./);
   assert.match(scheduled, /Approved PDF, publishes 2099-01-01/);
   assert.doesNotMatch(scheduled, /timetables\/001001\/approve/);
+  // A daily check that publishes or fails to publish an approval in advance says so on its run.
+  const check = result => renderAdminPage({ sources: [], query: {}, sectionGroups: [], audit: null, samples: [],
+    checkRuns: [{ status: 'partial_failure', started_at: '2099-01-01T01:17:00Z', sources_changed: 0, sources_failed: 1,
+      operator_results: { scheduled_publication: result } }] }, 'secret');
+  assert.match(check({ published: ['001001'], failed: ['002001'] }), /Approved in advance: 1 published by this check · 1 failed \(002001\)/);
+  assert.match(check({ published: [], failed: [], error: 'offline' }), /Approved in advance: 0 published by this check · publisher failed/);
+  assert.doesNotMatch(check({ published: [], failed: [] }), /Approved in advance/);
 });
 
 test('bulk approval also signs unchanged Golden Arrow timetables, but not ones with retimed trips', () => {
