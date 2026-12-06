@@ -502,6 +502,61 @@ class SectionDatabaseTest(unittest.TestCase):
         self.assertFalse(self.rows('SELECT * FROM trips'))
         self.assertFalse(self.rows("SELECT * FROM timetable_section_versions WHERE review_status='approved'"))
 
+    def publish_scheduled(self, now):
+        return json.loads(self.node("""const {publishScheduledTimetables}=require('./lib/gabsTimetableWorkflow');
+          console.log(JSON.stringify(await publishScheduledTimetables(db,{now:new Date(p.now)})));""", {'now': now}).stdout)
+
+    def expiry_notices(self, now):
+        """Passenger status per service: (valid_until, scheduled_effective_date), keyed by its first day."""
+        result = self.node("""const {getTimetableStatus}=require('./lib/timetableStatus');
+          const s=await getTimetableStatus(db,{now:new Date(p.now)});
+          console.log(JSON.stringify(s.routes.flatMap(r=>r.directions).map(d=>[d.service_days[0],d.valid_until,d.scheduled_effective_date])));""",
+            {'now': now})
+        return {day: (until, scheduled) for day, until, scheduled in json.loads(result.stdout)}
+
+    def test_timetable_approved_in_advance_goes_live_on_its_effective_date(self):
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:00', 'SATURDAYS': '06:10'})]); self.decide()
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05'}, date='2099/01/01')])
+        self.assertEqual(json.loads(self.decide().stdout)['publishOn'], '2099-01-01')
+        # Approval leaves the current timetable live and announces when its weekday service is replaced.
+        trips = self.rows('SELECT id FROM trips ORDER BY id')
+        self.assertEqual(self.published_families(), {'weekday': '06:00', 'saturday': '06:10'})
+        self.assertEqual(self.expiry_notices('2098-12-31T12:00:00+02:00'),
+            {'monday': ('2098-12-31', '2099-01-01'), 'saturday': (None, None)})
+        self.assertEqual(self.publish_scheduled('2098-12-31T23:59:00+02:00'), {'published': [], 'failed': []})
+        self.assertEqual(self.rows('SELECT id FROM trips ORDER BY id'), trips)
+        self.rows('DELETE FROM timetable_cache_refreshes')
+        published = self.publish_scheduled('2099-01-01T00:01:00+02:00')
+        self.assertEqual(([item['number'] for item in published['published']], published['failed']), (['004901'], []))
+        self.assertEqual(self.published_families(), {'weekday': '06:05', 'saturday': '06:10'})
+        self.assertTrue(self.rows('SELECT * FROM timetable_cache_refreshes'))
+        self.assertEqual(self.expiry_notices('2099-01-01T12:00:00+02:00'),
+            {'monday': (None, None), 'saturday': (None, None)})
+        # The earlier revision still supplies Saturdays. A later run changes nothing.
+        versions = self.rows("""SELECT review_status, publish_on::text AS publish_on, published_at IS NOT NULL AS live
+            FROM timetable_section_versions ORDER BY id""")
+        self.assertEqual(versions, [{'review_status': 'approved', 'publish_on': None, 'live': True},
+            {'review_status': 'approved', 'publish_on': '2099-01-01', 'live': True}])
+        trips = self.rows('SELECT id FROM trips ORDER BY id')
+        self.assertEqual(self.publish_scheduled('2099-01-02T08:00:00+02:00')['published'], [])
+        self.assertEqual(self.rows('SELECT id FROM trips ORDER BY id'), trips)
+        events = self.rows("SELECT details FROM timetable_source_events WHERE event_type='timetable_scheduled_published'")
+        self.assertEqual([e['details']['published_on'] for e in events], ['2099-01-01'])
+
+    def test_section_approved_in_advance_waits_and_a_sooner_revision_replaces_it(self):
+        self.stage([services_page()]); self.approve('004901')
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05'}, date='2099/01/01')]); self.approve('004901')
+        self.assertEqual(self.published_families(), {'weekday': '06:00'})
+        self.assertEqual(self.rows('SELECT review_status, publish_on::text AS publish_on FROM timetable_section_versions ORDER BY id'),
+            [{'review_status': 'approved', 'publish_on': None}, {'review_status': 'approved', 'publish_on': '2099-01-01'}])
+        # A newer revision that is already effective replaces the one approved in advance.
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:10'})]); self.approve('004901')
+        self.assertEqual(self.published_families(), {'weekday': '06:10'})
+        self.assertEqual([r['review_status'] for r in self.rows('SELECT review_status FROM timetable_section_versions ORDER BY id')],
+            ['superseded', 'superseded', 'approved'])
+        self.assertEqual(self.publish_scheduled('2099-01-01T00:01:00+02:00')['published'], [])
+        self.assertEqual(self.published_families(), {'weekday': '06:10'})
+
     def test_publication_error_rolls_back_all_identical_copies(self):
         source, _ = self.stage([page('004901')]); self.decide()
         self.stage([page('004901',raw='06:05a')]); self.check_evidence(source)

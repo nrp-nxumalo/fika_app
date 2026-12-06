@@ -31,13 +31,17 @@ export const getRouteStatus = (report, route, { direction, serviceDay, today = c
   );
   const expired = contributions.filter((item) => validDate(item.valid_until) && item.valid_until < today);
   const pending = contributions.filter((item) => item.pending);
-  if (!expired.length && !pending.length) return null;
+  // An approved timetable that takes effect later replaces the current one on that date.
+  const scheduled = contributions.filter((item) => validDate(item.scheduled_effective_date) && item.scheduled_effective_date > today);
+  if (!expired.length && !pending.length && !scheduled.length) return null;
   const futureOnly = pending.length > 0 && pending.every((item) => validDate(item.pending_effective_date) && item.pending_effective_date > today);
   const dueDate = futureOnly ? pending.map((item) => item.pending_effective_date).sort()[0] : null;
-  const kind = expired.length ? 'expired' : futureOnly ? 'upcoming' : 'pending';
+  const replacementDates = [...new Set(scheduled.map((item) => item.scheduled_effective_date))].sort();
+  const kind = expired.length ? 'expired' : scheduled.length ? 'scheduled' : futureOnly ? 'upcoming' : 'pending';
   const label = kind === 'expired' ? 'Timetable needs updating'
-    : kind === 'upcoming' ? `Update due ${formatNoticeDate(dueDate)}` : 'Update pending';
-  return { kind, label, expired, pending, dueDate, cached, checkedAt: report.checked_at,
+    : kind === 'scheduled' ? `New timetable from ${formatNoticeDate(replacementDates[0])}`
+      : kind === 'upcoming' ? `Update due ${formatNoticeDate(dueDate)}` : 'Update pending';
+  return { kind, label, expired, pending, dueDate, replacementDates, cached, checkedAt: report.checked_at,
     operatorTimetableUrl: OPERATOR_TIMETABLE_URLS[route.agency] || null };
 };
 
@@ -96,6 +100,7 @@ export default function TimetableStatusNotice({ status }) {
     <aside className={`timetable-status-notice status-${status.kind}`} aria-label="Timetable update">
       <strong>{status.label}</strong>
       {endDates.length > 0 && <p>The published timetable {endDates.length > 1 ? 'end dates were' : 'end date was'} {endDates.map(formatNoticeDate).join(' and ')}. Fika is showing its last approved times. Confirm your trip with the operator.</p>}
+      {status.replacementDates?.length > 0 && <p>This timetable expires on {status.replacementDates.map(formatNoticeDate).join(' and ')}, when the new timetable takes effect. Fika will show the new times from then.</p>}
       {status.pending.length > 0 && <p>{status.dueDate
         ? `An update is due from ${formatNoticeDate(status.dueDate)}. Showing the previous timetable until the update is published on Fika.`
         : 'A newer timetable is being checked. Showing the previous timetable.'}</p>}

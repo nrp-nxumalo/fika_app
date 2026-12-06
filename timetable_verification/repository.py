@@ -97,7 +97,7 @@ class TimetableRepository(RunRecoveryMixin):
         """Runtime paths only verify migrations; DDL belongs to deployment."""
         with transaction(self.connection):
             with self.connection.cursor() as cursor:
-                cursor.execute("SELECT version FROM fika_schema_versions WHERE name='timetable_publication' AND version>=2")
+                cursor.execute("SELECT version FROM fika_schema_versions WHERE name='timetable_publication' AND version>=3")
                 if not cursor.fetchone():
                     raise RuntimeError('Run npm run migrate:timetables before the checker.')
 

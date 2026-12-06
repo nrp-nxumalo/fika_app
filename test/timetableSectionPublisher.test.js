@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { selectSectionWinners } = require('../lib/timetableSectionPublisher');
+const { selectSectionWinners, supersededSectionVersions } = require('../lib/timetableSectionPublisher');
 const { groupSectionReviews, compareSectionCopies } = require('../lib/timetableSectionReview');
 
 function record({ id=1, catalogue='004901', number='004901', time='06:00', date='2026-09-01', days=['monday'], override=false } = {}) {
@@ -34,6 +34,20 @@ test('equal-date conflicts need explicit selection; identical copies yield one t
 test('regular and public holiday copies coexist; future revisions are excluded', () => {
   assert.equal(selectSectionWinners([record(),record({id:2,days:['public_holiday']})]).size,2);
   assert.equal(selectSectionWinners([record({date:'2099-01-01'})]).size,0);
+});
+test('a revision approved in advance replaces families only from its effective date', () => {
+  const superseded = (versions, today = '2026-12-06') => supersededSectionVersions(versions, v => v.families,
+    { today, effectiveDateOf: v => v.date }).map(v => v.id);
+  const live = { id: 1, date: '2026-09-01', families: ['weekday'] };
+  const scheduled = { id: 2, date: '2027-01-10', families: ['weekday'] };
+  assert.deepEqual(superseded([scheduled, live]), []);
+  assert.deepEqual(superseded([scheduled, live], '2027-01-10'), [1]);
+  // The live revision keeps a family the scheduled one does not print.
+  assert.deepEqual(superseded([scheduled, { ...live, families: ['weekday', 'saturday'] }], '2027-01-10'), []);
+  // A newer revision effective sooner replaces the approval in advance; one effective later waits for it.
+  assert.deepEqual(superseded([{ id: 3, date: '2026-12-01', families: ['weekday'] }, scheduled, live]), [2, 1]);
+  assert.deepEqual(superseded([{ id: 3, date: '2027-02-01', families: ['weekday'] }, scheduled, live]), []);
+  assert.deepEqual(superseded([{ id: 3, date: '2027-02-01', families: ['weekday'] }, scheduled, live], '2027-01-10'), [1]);
 });
 test('duplicate pending copies share one logical review alert', () => {
   const rows=[1,2].map(id=>({id,timetable_number:'004901',catalogue_key:'004901',pending_version_id:id,

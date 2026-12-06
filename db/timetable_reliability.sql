@@ -339,6 +339,12 @@ ALTER TABLE timetable_source_versions ADD COLUMN IF NOT EXISTS comparison_gzip b
 ALTER TABLE timetable_section_versions ADD COLUMN IF NOT EXISTS comparison_gzip bytea;
 ALTER TABLE timetable_source_check_runs ADD COLUMN IF NOT EXISTS recovery_managed boolean NOT NULL DEFAULT false;
 
+-- A section revision approved before its effective date stays approved but not
+-- live: the publication worker publishes it once publish_on arrives in Johannesburg.
+ALTER TABLE timetable_section_versions ADD COLUMN IF NOT EXISTS publish_on date;
+CREATE INDEX IF NOT EXISTS idx_timetable_section_versions_scheduled ON timetable_section_versions(publish_on)
+  WHERE review_status='approved' AND published_at IS NULL AND publish_on IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS fika_schema_versions (name text PRIMARY KEY,version integer NOT NULL);
-INSERT INTO fika_schema_versions(name,version) VALUES ('timetable_publication',2)
+INSERT INTO fika_schema_versions(name,version) VALUES ('timetable_publication',3)
   ON CONFLICT(name) DO UPDATE SET version=EXCLUDED.version;

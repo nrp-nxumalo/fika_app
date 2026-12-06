@@ -52,6 +52,22 @@ test.each([
   expect(screen.getByRole('link', { name: 'Operator timetables' })).toHaveAttribute('href', url);
 });
 
+test('an approved future timetable announces the date the current one expires', () => {
+  const scheduledReport = { ...report, routes: [{ ...route, directions: [
+    { ...contribution, pending: false, pending_effective_date: null, valid_until: '2026-11-11', scheduled_effective_date: '2026-11-12' },
+    { ...contribution, service_days: ['saturday'], pending: false, valid_until: null, scheduled_effective_date: null },
+  ] }] };
+  const status = getRouteStatus(scheduledReport, route, { today: '2026-10-14' });
+  expect(status.kind).toBe('scheduled');
+  render(<TimetableStatusNotice status={status} />);
+  expect(screen.getByText('New timetable from 12 Nov 2026')).toBeInTheDocument();
+  expect(screen.getByText(/This timetable expires on 12 Nov 2026, when the new timetable takes effect/)).toBeInTheDocument();
+  expect(screen.queryByText(/end date was|being checked|update is due/)).toBeNull();
+  expect(getRouteStatus(scheduledReport, route, { today: '2026-10-14', serviceDay: 'saturday' })).toBeNull();
+  // A saved copy used after the switch reports that the timetable it shows has ended.
+  expect(getRouteStatus(scheduledReport, route, { today: '2026-11-12', cached: true }).kind).toBe('expired');
+});
+
 test('unknown dates and nonpending evidence do not create a warning', () => {
   const quiet = { ...report, routes: [{ ...route, directions: [{ ...contribution, pending: false, valid_until: null }] }] };
   expect(getRouteStatus(quiet, route)).toBeNull();

@@ -64,6 +64,30 @@ test('changed pending revisions retain exact route, direction and service-day sc
   assert.equal(scoped.routes[0].directions.find(d => d.service_days.includes('public_holiday')).pending, true);
 });
 
+test('a revision approved in advance expires only the families it replaces, the day before it takes effect', () => {
+  const live = { ...version(1, 'same', '2026-09-01', ['weekday', 'saturday']), source_url: url('99999999') };
+  const scheduled = { ...version(3, 'retimed', '2026-11-02'), review_status: 'approved' };
+  const rows = [published({ source_url: url('99999999') }), published({ family: 'saturday', monday: false, tuesday: false,
+    saturday: true, source_url: url('99999999'), policy_summary: summary('same', '2026-09-01', ['saturday']) })];
+  const sections = [section(null, { status: 'verified', approved: scheduled, retained: [live] })];
+  const day = (result, name) => result.routes[0].directions.find(d => d.service_days.includes(name));
+  const before = status(rows, sections);
+  assert.deepEqual([day(before, 'monday').valid_until, day(before, 'monday').scheduled_effective_date, day(before, 'monday').expired],
+    ['2026-11-01', '2026-11-02', false]);
+  assert.equal(day(before, 'monday').pending, false);
+  assert.deepEqual([day(before, 'saturday').valid_until, day(before, 'saturday').scheduled_effective_date], [null, null]);
+  // On the effective date, before the worker publishes it, there is no false expiry.
+  const due = status(rows, sections, [], new Date('2026-11-01T22:30:00Z'));
+  assert.deepEqual([day(due, 'monday').valid_until, day(due, 'monday').scheduled_effective_date, day(due, 'monday').expired], [null, null, false]);
+  // With two approvals in advance, the current timetable expires when the earlier one takes effect.
+  const later = { ...version(4, 'retimed again', '2026-11-09'), review_status: 'approved' };
+  const twice = status(rows, [section(null, { status: 'verified', approved: later, retained: [scheduled, live] })]);
+  assert.deepEqual([day(twice, 'monday').valid_until, day(twice, 'monday').scheduled_effective_date], ['2026-11-01', '2026-11-02']);
+  // An earlier filename end date still applies.
+  const filename = status([published()], sections);
+  assert.deepEqual([first([published()], sections).valid_until, filename.routes[0].directions[0].scheduled_effective_date], ['2026-10-14', '2026-11-02']);
+});
+
 test('unchanged PDF evidence and failed source checks do not create a pending notice', () => {
   assert.equal(first(undefined, [section(version(2))]).pending, false);
   assert.equal(first(undefined, [section(null, { latest_check_outcome: 'failed', missing_from_document: true })]).pending, false);

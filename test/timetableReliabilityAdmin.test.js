@@ -129,13 +129,24 @@ test('untrusted query parameters are bounded, escaped and cannot redirect away f
   assert.match(reviewReturnUrl('section_page=2', 'sections'), /section_page=2#sections$/);
 });
 
-test('scheduled routes retain their own date and cannot publish early', () => {
+test('future revisions can be approved in advance and show when they publish', () => {
   const groups = [{ timetable_number: '001001', decision: { state: 'scheduled', reasons: [], snapshot: 'a'.repeat(64),
     current_dates: ['2026-09-01'], proposed_dates: ['2099-01-01'], selected_version_ids: ['2'], families: ['weekday'] },
     variants: [{ copies: [{ id: 1, version_id: 2, pending_version_id: 2, effective_date: '2099-01-01', catalogue_key: '001001' }] }] }];
-  assert.match(reviewPage([], { review: 'scheduled' }, groups), /disabled>Approve timetable and publish/);
+  const page = reviewPage([], { review: 'scheduled' }, groups);
+  assert.match(page, /<button class="approve" type="submit">Approve timetable and schedule publication<\/button>/);
+  assert.match(page, /Takes effect on 2099-01-01\. The current timetable stays live until then/);
   assert.match(reviewPage([], {}, groups), /0–0 of 0 routes/);
-  assert.match(reviewPage([], { review: 'scheduled' }, groups), /1–1 of 1 routes/);
+  assert.match(page, /1–1 of 1 routes/);
+  // Once approved, nothing is left to approve until the worker publishes it.
+  const approved = [{ timetable_number: '001001', decision: { state: 'scheduled', reasons: [], snapshot: 'b'.repeat(64),
+    current_dates: ['2026-09-01'], proposed_dates: ['2099-01-01'], scheduled_dates: ['2099-01-01'], selected_version_ids: [], families: ['weekday'] },
+    variants: [{ copies: [{ id: 1, version_id: 2, approved_version_id: 2, publish_on: '2099-01-01', effective_date: '2099-01-01', catalogue_key: '001001',
+      evidence: [{ document_version_id: 5, pages: [1] }] }] }] }];
+  const scheduled = reviewPage([], { review: 'scheduled' }, approved);
+  assert.match(scheduled, /An approved revision publishes automatically on 2099-01-01\. The current timetable stays live until then\./);
+  assert.match(scheduled, /Approved PDF, publishes 2099-01-01/);
+  assert.doesNotMatch(scheduled, /timetables\/001001\/approve/);
 });
 
 test('bulk approval also signs unchanged Golden Arrow timetables, but not ones with retimed trips', () => {

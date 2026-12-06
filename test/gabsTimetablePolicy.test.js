@@ -69,6 +69,25 @@ test('future revisions become eligible on their own effective date', () => {
   assert.equal(evaluate(rows, {}, { today: '2026-10-06' }).state, 'eligible');
 });
 
+test('a revision approved in advance is scheduled and becomes the baseline for later copies', () => {
+  // Version 2 adds a trip and was approved for 2026-11-02; version 1 stays live until then.
+  const withExtraTrip = v => { v.extraction.routes[0].directions[0].services[0].trips.push(structuredClone(trip(version(9)))); return v; };
+  const scheduled = { ...withExtraTrip(version(2, { date: '2026-11-02' })), review_status: 'approved' };
+  const waiting = { ...row(scheduled, null), status: 'verified', catalogue_key: '004901', retained: [version(1)] };
+  const result = evaluate([waiting]);
+  assert.equal(result.state, 'scheduled');
+  assert.deepEqual(result.reasons, []);
+  assert.deepEqual(result.current_dates, ['2026-09-01']);
+  assert.deepEqual(result.scheduled_dates, ['2026-11-02']);
+  assert.equal(evaluate([waiting], {}, { today: '2026-11-02' }).state, 'current');
+  const twice = { ...waiting, approved: withExtraTrip(version(4, { date: '2026-11-09', time: '06:10' })), retained: [scheduled, version(1)] };
+  assert.deepEqual(evaluate([twice]).scheduled_dates, ['2026-11-02', '2026-11-09']);
+  // A retimed copy of the approved revision is a time change, not a new trip.
+  const retimed = evaluate([{ ...waiting, pending: withExtraTrip(version(3, { date: '2026-11-02', time: '06:05' })) }]);
+  assert.equal(retimed.category, 'times_or_dates');
+  assert.deepEqual(retimed.reasons, []);
+});
+
 test('own-route then newest date chooses a revision; equal priority conflicts need review', () => {
   const second = row(null, { ...version(3, { time: '06:10', catalogue: '009901', date: '2026-09-14' }), source_id: 2, section_id: 2 });
   second.id = 2;
