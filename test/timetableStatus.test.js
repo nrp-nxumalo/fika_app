@@ -16,7 +16,7 @@ const version = (id, hash = 'same', effective = '2026-09-01', families) => ({ id
 });
 const section = (pending = version(2, 'changed'), options = {}) => ({ id: 8, source_id: 5,
   timetable_number: '004901', catalogue_key: '004901', status: 'changed_review_required',
-  approved: version(1), pending, ...options });
+  approved: version(1), pending, retained: [], ...options });
 const published = (options = {}) => ({ route_id: 30, agency: 'GABS', code: '0049',
   direction_id: 31, direction_name: 'A - B', direction_code: '01', family: 'weekday',
   monday: true, tuesday: true, source_id: 5, source_version_id: 50,
@@ -50,8 +50,8 @@ test('changed pending revisions retain exact route, direction and service-day sc
   assert.equal(result.checked_at, now.toISOString());
   assert.equal(result.routes[0].route_id, 30);
   const days = day => result.routes[0].directions.find(d => d.id === 31 && d.service_days.includes(day));
-  // This revision removes the published weekday family as well as changing holidays.
-  assert.equal(days('monday').pending, true);
+  // A holiday-only revision changes the holiday family and leaves weekdays published.
+  assert.equal(days('monday').pending, false);
   assert.equal(days('public_holiday').pending, true);
   assert.equal(result.routes[0].directions.find(d => d.id === 32).pending, false);
 
@@ -120,12 +120,19 @@ test('new service families get pending notices even when no published trips run 
   assert.equal(added.expired, false);
 });
 
-test('removing the published family also warns when another approved PDF would replace it', () => {
-  const replacement = section(null, { id: 9, source_id: 6, catalogue_key: '009901',
+test('a holiday-only revision cannot hand the published weekday family to another PDF', () => {
+  const fallback = section(null, { id: 9, source_id: 6, catalogue_key: '009901',
     approved: { ...version(3, 'older', '2026-08-01'), review_status: 'approved' } });
-  const removal = section(version(2, 'changed', '2026-11-01', ['public_holiday']));
-  const result = status(undefined, [removal, replacement]);
-  assert.equal(result.routes[0].directions.find(d => d.service_days.includes('monday')).pending, true);
+  const holidayOnly = section(version(2, 'changed', '2026-11-01', ['public_holiday']));
+  const result = status(undefined, [holidayOnly, fallback]);
+  assert.equal(result.routes[0].directions.find(d => d.service_days.includes('monday')).pending, false);
+  // After a holiday-only approval, the older own-route revision still owns the
+  // weekday family, so a mixed PDF's weekday change cannot take it over.
+  const retained = section(null, {
+    approved: { ...version(2, 'holiday', '2026-10-01', ['public_holiday']), review_status: 'approved' },
+    retained: [{ ...version(1), review_status: 'approved' }] });
+  const mixed = section(version(3, 'changed', '2026-10-01'), { id: 9, source_id: 6, catalogue_key: '009901', approved: null });
+  assert.equal(first(undefined, [retained, mixed]).pending, false);
 });
 
 test('legacy added and removed service days are both marked pending', () => {

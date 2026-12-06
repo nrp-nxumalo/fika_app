@@ -14,16 +14,45 @@ from .canonical import SERVICE_DAYS, content_sha256, sha256_bytes, validate_extr
 from .adapters.base import ParseError
 
 
+FAMILY_DAYS = {'weekday': SERVICE_DAYS[:5], 'saturday': ('saturday',),
+               'sunday': ('sunday',), 'public_holiday': ('public_holiday',)}
+
+
+def _service_families(service):
+    return {family for family, days in FAMILY_DAYS.items() if set(days) & set(service['service_days'])}
+
+
+def live_baseline(approved, extraction):
+    """The approved services a section revision would replace when published.
+
+    Publication replaces only the service families a revision prints, each
+    taken from the newest approved revision (``approved`` is newest first)
+    that prints it. Families the revision omits stay live and are not compared.
+    """
+    if not approved:
+        return None
+    printed = {f for s in extraction['routes'][0]['directions'][0]['services'] for f in _service_families(s)}
+    claimed, services = set(), []
+    for version in approved:
+        own = version['routes'][0]['directions'][0]['services']
+        owned = {f for s in own for f in _service_families(s)} - claimed
+        services += [s for s in own if _service_families(s) & owned & printed]
+        claimed |= owned
+    order = list(FAMILY_DAYS)
+    baseline = copy.deepcopy(approved[0])
+    baseline['routes'][0]['directions'][0]['services'] = sorted(
+        services, key=lambda s: min(order.index(f) for f in _service_families(s)))
+    return baseline
+
+
 def review_summary(extraction):
     """Small family fingerprints for review lists, separate from content identity."""
     if not extraction:
         return {}
     direction = extraction['routes'][0]['directions'][0]
-    families = {'weekday': SERVICE_DAYS[:5], 'saturday': ('saturday',),
-                'sunday': ('sunday',), 'public_holiday': ('public_holiday',)}
     summary = {'effective_date': extraction['effective_date'],
                'direction_name': direction['name'], 'families': {}}
-    for family, days in families.items():
+    for family, days in FAMILY_DAYS.items():
         trips = [{'times': trip['times'], 'serviceDays': [d for d in days if d in trip['service_days']]}
                  for service in direction['services'] for trip in service['trips']
                  if set(days).intersection(trip['service_days'])]

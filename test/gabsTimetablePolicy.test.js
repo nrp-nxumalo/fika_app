@@ -70,7 +70,7 @@ test('future revisions become eligible on their own effective date', () => {
 });
 
 test('own-route then newest date chooses a revision; equal priority conflicts need review', () => {
-  const second = row(null, { ...version(3, { time: '06:10', catalogue: '009901', date: '2026-09-14' }), source_id: 2 });
+  const second = row(null, { ...version(3, { time: '06:10', catalogue: '009901', date: '2026-09-14' }), source_id: 2, section_id: 2 });
   second.id = 2;
   const result = evaluate([row(version(1), version(2, { time: '06:05' })), second]);
   assert.equal(result.automatic, true);
@@ -80,6 +80,34 @@ test('own-route then newest date chooses a revision; equal priority conflicts ne
   second.pending.extraction.effective_date = '2026-09-01';
   second.pending.extraction.routes[0].directions[0].effective_date = '2026-09-01';
   assert.equal(evaluate([row(), second]).category, 'conflict');
+});
+
+test('a revision proposes only the service families it prints', () => {
+  const printed = (id, times, date = '2026-09-01') => {
+    const v = version(id, { date });
+    v.extraction.routes[0].directions[0].services = Object.entries(times).map(([days, time]) => {
+      const service = structuredClone(version(id, { time, date, days: days.split(',') }).extraction.routes[0].directions[0].services[0]);
+      return { ...service, label: days };
+    });
+    return v;
+  };
+  const weekday = 'monday,tuesday,wednesday,thursday,friday';
+  // A holiday-only PDF neither removes nor changes approved weekday service.
+  const holiday = evaluate([row(printed(1, { [weekday]: '06:00' }), printed(2, { public_holiday: '08:00' }))]);
+  assert.equal(holiday.category, 'new');
+  assert.deepEqual(holiday.reasons, ['No approved baseline for public_holiday.']);
+  assert.deepEqual(holiday.trip_changes, [{ family: 'public_holiday', before: 0, after: 1 }, { family: 'weekday', before: 1, after: 1 }]);
+  // Retimed holidays are an ordinary time change once a holiday baseline exists.
+  const approved = { ...row(printed(3, { public_holiday: '08:00' }), printed(4, { public_holiday: '08:30' }, '2026-09-14')),
+    retained: [printed(1, { [weekday]: '06:00' })] };
+  const retimed = evaluate([approved]);
+  assert.equal(retimed.state, 'eligible');
+  assert.equal(retimed.category, 'times_or_dates');
+  assert.deepEqual(retimed.identical_version_ids, ['4']);
+  // A regular PDF that stops printing holidays leaves the approved holiday service.
+  const regularOnly = evaluate([row(printed(1, { [weekday]: '06:00', public_holiday: '08:00' }), printed(2, { [weekday]: '06:05' }))]);
+  assert.equal(regularOnly.state, 'eligible');
+  assert.deepEqual(regularOnly.families.sort(), ['public_holiday', 'weekday']);
 });
 
 test('overrides cannot be replaced automatically, even by time-only changes', () => {
@@ -96,7 +124,7 @@ test('all relevant copies must be freshly captured, including lower-priority sou
 
 test('identical copies share one decision and compact summaries give the same result', () => {
   const first = row();
-  const second = { ...row(null, version(3)), id: 2 };
+  const second = { ...row(null, { ...version(3), section_id: 2 }), id: 2 };
   second.pending.content_sha256 = first.pending.content_sha256;
   const full = evaluate([first, second]);
   assert.deepEqual(full.identical_version_ids, ['2', '3']);

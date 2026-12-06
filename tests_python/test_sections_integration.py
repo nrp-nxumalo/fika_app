@@ -22,6 +22,15 @@ from tests_python.test_sections import document_from_pages, page
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def services_page(number='004901', times=None, date='2026/09/07'):
+    """A GABS page printing one block per service, as the operator's PDFs do."""
+    lines = ['TAFELSIG - TOWN CENTRE']
+    for index, (label, time) in enumerate((times or {'MONDAYS TO FRIDAYS': '06:00'}).items()):
+        lines.append(f'{label} EFFECTIVE DATE: {date} TIMETABLE NUMBER: {number}' if index == 0 else label)
+        lines += [f'| TAFELSIG |{time}|', '| TOWN CENTRE |07:00|']
+    return '\n'.join(lines + ['PAGE: 1'])
+
+
 @unittest.skipUnless(os.environ.get('FIKA_SECTION_TEST_DSN'), 'isolated PostgreSQL DSN not configured')
 class SectionDatabaseTest(unittest.TestCase):
     def setUp(self):
@@ -408,6 +417,65 @@ class SectionDatabaseTest(unittest.TestCase):
         pending = self.rows("SELECT pending_version_id FROM timetable_sections WHERE source_id=%s AND timetable_number='004901'",(b,))[0]['pending_version_id']
         self.decide(selectedVersionId=str(pending))
         self.assertTrue(self.rows('SELECT source_override FROM timetable_section_versions WHERE id=%s',(pending,))[0]['source_override'])
+
+    def published_families(self):
+        rows = self.rows('''SELECT t.timetable_service_family AS family, to_char(st.departure,'HH24:MI') AS departure
+            FROM trips t JOIN stop_times st ON st.trip_id=t.id AND st.sequence=0 ORDER BY family''')
+        return {row['family']: row['departure'] for row in rows}
+
+    def pending_comparison(self):
+        """Stored change counts and side-by-side service states for the pending revision."""
+        version = self.rows('SELECT id,comparison FROM timetable_section_versions WHERE review_status=%s', ('pending',))[0]
+        parts = self.node("""const {readComparison}=require('./lib/timetableComparison');
+          const c=await readComparison(db,{kind:'section',id:p.id});
+          console.log(JSON.stringify(c.parts.map(part=>[part.after?.label||part.before.label,part.state])));""",
+          {'id': version['id']}).stdout
+        counts = tuple(version['comparison'][k] for k in ('added_time_count', 'changed_time_count', 'removed_time_count'))
+        return counts, [tuple(part) for part in json.loads(parts)]
+
+    def test_holiday_only_pdf_for_the_same_timetable_number_adds_only_that_service(self):
+        regular = {'MONDAYS TO FRIDAYS': '06:00', 'SATURDAYS': '06:10', 'SUNDAYS': '06:20'}
+        self.stage([services_page(times=regular)]); self.decide()
+        self.assertEqual(self.published_families(), {'weekday': '06:00', 'saturday': '06:10', 'sunday': '06:20'})
+        # The catalogue key now resolves to the separate public-holiday PDF.
+        self.stage([services_page(times={'PUBLIC HOLIDAYS': '08:00'}, date='2026/09/24')])
+        self.assertEqual(self.pending_comparison(), ((2, 0, 0), [('PUBLIC HOLIDAYS', 'added')]))
+        self.decide()
+        self.assertEqual(self.published_families(),
+            {'weekday': '06:00', 'saturday': '06:10', 'sunday': '06:20', 'public_holiday': '08:00'})
+        # A later holiday PDF replaces the holiday service and nothing else.
+        self.stage([services_page(times={'PUBLIC HOLIDAYS': '08:30'}, date='2026/09/25')])
+        self.assertEqual(self.pending_comparison(), ((0, 1, 0), [('PUBLIC HOLIDAYS', 'changed')]))
+        self.decide()
+        self.assertEqual(self.published_families(),
+            {'weekday': '06:00', 'saturday': '06:10', 'sunday': '06:20', 'public_holiday': '08:30'})
+        statuses = [r['review_status'] for r in self.rows('SELECT review_status FROM timetable_section_versions ORDER BY id')]
+        self.assertEqual(statuses, ['approved', 'superseded', 'approved'])
+
+    def test_regular_pdf_without_holidays_keeps_the_approved_holiday_service(self):
+        source, _ = self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:00', 'PUBLIC HOLIDAYS': '08:00'})])
+        self.decide()
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05'})]); self.check_evidence(source)
+        self.assertEqual(self.pending_comparison(), ((0, 1, 0), [('MONDAYS TO FRIDAYS', 'changed')]))
+        result = self.automate()
+        self.assertEqual((result['automatic'], result['failed']), (1, 0), result)
+        self.assertEqual(self.published_families(), {'weekday': '06:05', 'public_holiday': '08:00'})
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05', 'PUBLIC HOLIDAYS': '08:15'})]); self.check_evidence(source)
+        # The holiday service is compared with the older revision that still supplies it.
+        self.assertEqual(self.pending_comparison(),
+            ((0, 1, 0), [('MONDAYS TO FRIDAYS', 'same'), ('PUBLIC HOLIDAYS', 'changed')]))
+        self.assertEqual(self.automate()['automatic'], 1)
+        self.assertEqual(self.published_families(), {'weekday': '06:05', 'public_holiday': '08:15'})
+        statuses = [r['review_status'] for r in self.rows('SELECT review_status FROM timetable_section_versions ORDER BY id')]
+        self.assertEqual(statuses, ['superseded', 'superseded', 'approved'])
+
+    def test_withdrawal_removes_service_kept_from_an_older_revision(self):
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:00', 'PUBLIC HOLIDAYS': '08:00'})]); self.decide()
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05'})]); self.decide()
+        self.assertEqual(self.published_families(), {'weekday': '06:05', 'public_holiday': '08:00'})
+        self.decide(withdraw=True)
+        self.assertFalse(self.rows('SELECT * FROM trips'))
+        self.assertFalse(self.rows("SELECT * FROM timetable_section_versions WHERE review_status='approved'"))
 
     def test_publication_error_rolls_back_all_identical_copies(self):
         source, _ = self.stage([page('004901')]); self.decide()

@@ -8,7 +8,7 @@ from .transactions import transaction
 from . import GABS_IMPORT_VERSION
 from .canonical import content_sha256, sha256_bytes
 from .comparison_storage import prepare_comparison
-from .sections import review_summary
+from .sections import live_baseline, review_summary
 
 
 def stage_sections(cursor, source_id, document_id, document, repository):
@@ -44,7 +44,10 @@ def stage_sections(cursor, source_id, document_id, document, repository):
                     cursor.execute("UPDATE timetable_section_versions SET review_status='superseded' WHERE id=%s", (pending['id'],))
                 cursor.execute("UPDATE timetable_sections SET pending_version_id=NULL,status=CASE WHEN audit_review_required THEN 'changed_review_required' ELSE 'verified' END WHERE id=%s", (section_id,))
         else:
-            comparison, evidence = prepare_comparison(baseline['extraction'] if baseline else None,
+            cursor.execute('''SELECT extraction FROM timetable_section_versions WHERE section_id=%s
+                AND review_status='approved' AND extraction IS NOT NULL ORDER BY id DESC''', (section_id,))
+            live = [v['extraction'] for v in cursor.fetchall()]
+            comparison, evidence = prepare_comparison(live_baseline(live, extraction),
                 extraction, compressed=repository.compressed_comparisons) if extraction else (
                     {'has_changes': True, 'parse_error': error}, None)
             if baseline and extraction and baseline['content_sha256'] != digest:

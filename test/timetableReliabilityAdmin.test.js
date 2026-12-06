@@ -36,7 +36,7 @@ function gabsRow(number, { time = '06:00' } = {}) {
   };
   return { id: Number(number), source_id: 1, timetable_number: number, catalogue_key: number, status: 'changed_review_required',
     approved: version(Number(number) * 10 + 1, 'approved', '06:00'), pending: version(Number(number) * 10 + 2, 'pending', time),
-    control: {}, latest_check_outcome: 'changed', observed_in_check: true, document_issues: [] };
+    retained: [], control: {}, latest_check_outcome: 'changed', observed_in_check: true, document_issues: [] };
 }
 const gabsQuery = (rows, sql, params) => sql.includes('FROM timetable_sections s JOIN timetable_sources src')
   ? { rows: structuredClone(rows.filter(row => params[1].includes(row.timetable_number))) } : null;
