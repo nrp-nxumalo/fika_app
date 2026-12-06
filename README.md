@@ -141,7 +141,7 @@ report succeeds, regardless of that historical run's status.
 Operational steps:
 
 1. Inspect a non-successful daily run and every `changed_review_required` or missing source in the private review page.
-2. Compare the stored PDF, route/directions, service-day coverage, effective dates, departure counts, changed times, stops, and footnotes. Record a meaningful review note before approval.
+2. Compare the stored PDF, route/directions, service-day coverage, effective dates, departure counts, changed times, stops, and footnotes. A review note is optional for approvals; a withdrawal must record its evidence.
 3. Do not approve a parser-failure candidate. Fix the parser, bump its version, run the checker again, and review the new extraction.
 4. Complete every weekly audit sample in the private page. The diagnostic `/api/reliability` endpoint exposes the exact match count after review; any mismatch marks its sources for review.
 5. Treat diagnostic reliability warnings as evidence gaps. A failed/old daily check, an audit older than ten days, or a timetable publication newer than the audit makes the diagnostic evidence non-current. These conditions alone do not mark passenger timetables expired.

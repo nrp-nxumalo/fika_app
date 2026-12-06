@@ -495,7 +495,10 @@ class SectionDatabaseTest(unittest.TestCase):
             self.repository.mark_missing_sources(run_id=self.run_id, operator='GABS', discovered_keys=keys[:5] + holidays)
 
     def test_withdrawal_removes_service_kept_from_an_older_revision(self):
-        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:00', 'PUBLIC HOLIDAYS': '08:00'})]); self.decide()
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:00', 'PUBLIC HOLIDAYS': '08:00'})]); self.decide(note='')
+        # A review note is optional for an approval and is stored as absent.
+        self.assertEqual(self.rows('SELECT approved_by, review_note FROM timetable_section_versions'),
+            [{'approved_by': 'integration', 'review_note': None}])
         self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05'})]); self.decide()
         self.assertEqual(self.published_families(), {'weekday': '06:05', 'public_holiday': '08:00'})
         self.decide(withdraw=True)

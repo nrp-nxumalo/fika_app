@@ -384,11 +384,11 @@ test('canonical validation rejects empty publication data before any production 
   assert.equal(database.calls.some((call) => /^(INSERT|UPDATE|DELETE) (routes|directions|trips|stop_times)/.test(call.text)), false);
 });
 
-test('approval requires an attributable reviewer and nonblank note before BEGIN', async () => {
+test('approval requires an attributable reviewer before BEGIN', async () => {
   const database = new RecordingDatabase();
   await assert.rejects(
-    approvePendingVersion(database, approvalOptions({ note: '   ' })),
-    /note must not be blank/
+    approvePendingVersion(database, approvalOptions({ reviewer: '   ' })),
+    /reviewer must not be blank/
   );
   assert.equal(database.calls.length, 0);
 });

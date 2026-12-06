@@ -536,6 +536,34 @@ test('a signed approval queues the exact decision and stays on the review page w
   assert.deepEqual(inPlace.body,{jobs:[{id:42,status:'queued'}]});
 });
 
+test('an approval may omit its review note, but a withdrawal must record its evidence', async () => {
+  const inserts=[];
+  const database={async query(sql,params){
+    if(sql.includes('fika_schema_versions'))return {rows:[{version:3}]};
+    if(sql.includes('INSERT INTO timetable_publication_jobs')){inserts.push(JSON.parse(params[2][0]));return {rows:[{id:'42',status:'queued'}]};}
+    throw Error('Unexpected query');
+  }};
+  const handler=createTimetableReliabilityHandlers({database,username:'reviewer',password:'secret'});
+  const snapshot='a'.repeat(64);
+  const auth=`Basic ${Buffer.from('reviewer:secret').toString('base64')}`;
+  const request=action=>({get:()=>auth,params:{number:'004901'},body:{snapshot,note:'  ',
+    token:actionToken('secret',`timetable-${action}`,`004901:${snapshot}`)}});
+  const response=()=>({set(){return this;},redirect(code){this.code=code;},status(code){this.code=code;return this;},
+    type(){return this;},send(text){this.text=text;}});
+  const approved=response();
+  await handler.approveTimetable(request('approve'),approved);
+  assert.equal(approved.code,303);
+  assert.equal(inserts[0].note,'');
+  const withdrawn=response();
+  await handler.withdrawTimetable(request('withdraw'),withdrawn);
+  assert.deepEqual([withdrawn.code,withdrawn.text,inserts.length],[409,'Withdrawal evidence is required.',1]);
+  const page=reviewPage([],{review:'scheduled'},[{ timetable_number: '001001', decision: { state: 'scheduled', reasons: [],
+    snapshot, current_dates: [], proposed_dates: [], selected_version_ids: ['2'], families: ['weekday'] },
+    variants: [{ copies: [{ id: 1, version_id: 2, pending_version_id: 2, catalogue_key: '001001' }] }] }]);
+  assert.match(page,/<label>Review note \(optional\)<input name="note" maxlength="500"><\/label>/);
+  assert.match(page,/<label>Withdrawal evidence<input name="note" required maxlength="500"><\/label>/);
+});
+
 test('bulk approval queues unchanged MyCiTi sources and Golden Arrow timetables in bounded batches with one statement', async () => {
   const sources = Array.from({ length: 30 }, (_, i) => reviewSource(i + 1));
   const sections = [gabsRow('004901')];
