@@ -469,6 +469,88 @@ class SectionDatabaseTest(unittest.TestCase):
         statuses = [r['review_status'] for r in self.rows('SELECT review_status FROM timetable_section_versions ORDER BY id')]
         self.assertEqual(statuses, ['superseded', 'superseded', 'approved'])
 
+    def side_by_side(self, version_id, against=None):
+        """A section revision's side-by-side comparison as the review page loads it: with the current
+        timetable, or with `against='preferred'`, with the preferred copy of each service day."""
+        result = self.node("""const {readComparison,renderComparison}=require('./lib/timetableComparison');
+          const c=await readComparison(db,{kind:'section',id:p.id,against:p.against});
+          const html=renderComparison(c,{escapeHtml:v=>String(v)});
+          const current=html.split('<section class="pane">')[1].split('</header>')[0];
+          console.log(JSON.stringify({parts:c.parts.map(part=>[(part.after||part.before).label,part.state]),
+            before:c.before&&{id:Number(c.before.id),pdf:Number(c.before.pdf_version_id)},counts:c.alignment&&c.alignment.counts,
+            current:current.replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim()}));""", {'id': version_id, 'against': against})
+        return json.loads(result.stdout)
+
+    def test_each_service_day_is_compared_with_the_copy_that_supplies_it(self):
+        def blaauwberg(date, rows, label='MONDAYS TO FRIDAYS'):
+            lines = ['BLAAUWBERG - KILLARNEY - KOEBERG RD - CAPE TOWN',
+                     f'{label} EFFECTIVE DATE: {date} TIMETABLE NUMBER: 0002 02']
+            return '\n'.join(lines + [f'| {stop} |' + '|'.join(cells) + '|' for stop, cells in rows] + ['PAGE: 1'])
+        killarney = [('BLAAUWBERG RIDGE', ['--', '15:30', '16:30']), ('DU NOON', ['--', 'via', 'via']),
+                     ('KILLARNEY GARDENS', ['07:55', '--', '--']), ('KILLARNEY', ['08:05', '16:30', '17:00'])]
+        cape_town = [('BLAAUWBERG RIDGE', ['--', '--', '15:30', '16:30']), ('DU NOON', ['07:30', '--', 'via', 'via']),
+                     ('KILLARNEY GARDENS', ['--', '07:55', '--', '--']), ('KILLARNEY', ['07:40', '08:05', '16:30', '17:00']),
+                     ('MILNERTON', ['via', '--', '--', '--']), ('CAPE TOWN', ['08:30', '--', '--', '--'])]
+        current = blaauwberg('2026/10/05', killarney)
+        holiday = blaauwberg('2099/12/16', [('BLAAUWBERG', ['08:30']), ('KILLARNEY', ['08:40'])], 'PUBLIC HOLIDAYS')
+        # Catalogue PDF 000202 was approved when the morning trip still ran to Cape Town.
+        self.stage([blaauwberg('2026/03/02', cape_town)], key='000202'); self.decide('000202')
+        # PDF 000201 also prints 000202; its newer weekday timetable is what passengers see.
+        other, _ = self.stage([page('000201', 'CAPE TOWN - KILLARNEY'), current], key='000201'); self.decide('000202')
+        live = self.rows("SELECT approved_version_id AS id,last_seen_document_version_id AS pdf FROM timetable_sections WHERE source_id=%s AND timetable_number='000202'", (other,))[0]
+        # 000202 once resolved to its holiday-only PDF, approved before its effective date.
+        self.stage([holiday], key='000202'); self.decide('000202')
+        scheduled = self.rows("SELECT id,document_version_id AS pdf FROM timetable_section_versions WHERE publish_on IS NOT NULL")[0]
+        # Now 000202 resolves to the regular PDF again, and the holiday PDF has its own key.
+        self.stage([current], key='000202'); self.stage([holiday], key='000202-PH')
+        pending = {r['key']: r['id'] for r in self.rows('''SELECT src.source_key AS key,s.pending_version_id AS id FROM timetable_sections s
+            JOIN timetable_sources src ON src.id=s.source_id WHERE s.timetable_number='000202' AND s.pending_version_id IS NOT NULL''')}
+        # The regular PDF is compared with the weekday service on Fika, from the other PDF.
+        regular = self.side_by_side(pending['000202'])
+        self.assertEqual((regular['parts'], regular['before']), ([['MONDAYS TO FRIDAYS', 'same']], {'id': live['id'], 'pdf': live['pdf']}))
+        self.assertEqual((regular['counts']['same'], regular['counts']['stops_removed']), (3, 0))
+        self.assertRegex(regular['current'], r'^Current timetable · live on Fika Catalogue PDF 000201 · Effective 2026-10-05 ')
+        # The holiday PDF is compared with the holiday service waiting for its date, not labelled live.
+        holidays = self.side_by_side(pending['000202-PH'])
+        self.assertEqual((holidays['parts'], holidays['before']), ([['PUBLIC HOLIDAYS', 'same']], {'id': scheduled['id'], 'pdf': scheduled['pdf']}))
+        self.assertRegex(holidays['current'],
+            r'^Scheduled timetable · not live yet Catalogue PDF 000202 · Effective 2099-12-16 · .* · publishes on 2099-12-16 ')
+        # Copies are preferred per service day, so the newest PDF, holiday-only, is never preferred for weekdays.
+        preferred = self.node("""const {readSectionReviews}=require('./lib/timetableSectionReview');
+          const [group]=await readSectionReviews(db,{numbers:['000202']});console.log(JSON.stringify(group.preferred_version_ids));""")
+        self.assertEqual(json.loads(preferred.stdout), {'weekday': str(pending['000202']), 'public_holiday': str(scheduled['id'])})
+        weekday = self.side_by_side(live['id'], 'preferred')
+        self.assertEqual((weekday['parts'], weekday['before']['id']), ([['MONDAYS TO FRIDAYS', 'same']], pending['000202']))
+        self.assertRegex(weekday['current'], r'^Preferred copy · catalogue 000202 Effective 2026-10-05 ')
+        holidays = self.side_by_side(pending['000202-PH'], 'preferred')
+        self.assertEqual((holidays['parts'], holidays['before']['id']), ([['PUBLIC HOLIDAYS', 'same']], scheduled['id']))
+        # The incoming regular PDF is itself the preferred weekday copy.
+        self.assertEqual(self.side_by_side(pending['000202'], 'preferred')['parts'], [])
+        differences = self.node("""const {preferredCopyDifferences}=require('./lib/timetableComparison');
+          const {rows}=await db.query('SELECT id,extraction FROM timetable_section_versions WHERE id=$1',[p.id]);
+          console.log(JSON.stringify(await preferredCopyDifferences(db,rows[0])));""", {'id': live['id']})
+        self.assertEqual([(d['against_section_version_id'], d['service_families'], d['change_count']) for d in json.loads(differences.stdout)],
+            [(pending['000202'], ['weekday'], 0)])
+
+    def test_a_weekday_pdf_replaces_only_weekdays_beside_a_scheduled_holiday_pdf(self):
+        # Passengers see weekday and holiday service from the regular PDF.
+        regular, _ = self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:00', 'PUBLIC HOLIDAYS': '08:00'})]); self.decide()
+        live = self.rows('SELECT approved_version_id AS id FROM timetable_sections WHERE source_id=%s', (regular,))[0]['id']
+        # A holiday-only PDF is approved before its effective date.
+        self.stage([services_page(times={'PUBLIC HOLIDAYS': '08:30'}, date='2099/12/16')], key='004901-PH'); self.decide()
+        # The regular PDF now prints weekdays only. It is compared with the live weekday service,
+        # and its missing holidays are not shown as removed.
+        self.stage([services_page(times={'MONDAYS TO FRIDAYS': '06:05'}, date='2026/09/14')])
+        pending = self.rows('SELECT pending_version_id AS id FROM timetable_sections WHERE source_id=%s', (regular,))[0]['id']
+        weekday = self.side_by_side(pending)
+        self.assertEqual((weekday['parts'], weekday['before']['id']), ([['MONDAYS TO FRIDAYS', 'changed']], live))
+        self.assertRegex(weekday['current'], r'^Current timetable · live on Fika Catalogue PDF 004901 · ')
+        # Approving it replaces weekday trips only; holidays keep their live service until the holiday PDF's date.
+        self.decide()
+        self.assertEqual(self.published_families(), {'weekday': '06:05', 'public_holiday': '08:00'})
+        self.publish_scheduled('2099-12-16T00:01:00+02:00')
+        self.assertEqual(self.published_families(), {'weekday': '06:05', 'public_holiday': '08:30'})
+
     def test_unlisted_holiday_document_keeps_its_service_and_blocks_nothing(self):
         regular, _ = self.stage([services_page()]); self.decide()
         holiday, _ = self.stage([services_page(times={'PUBLIC HOLIDAYS': '08:00'}, date='2026/09/24')], key='004901-PH')

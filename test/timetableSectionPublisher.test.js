@@ -56,18 +56,8 @@ test('duplicate pending copies share one logical review alert', () => {
   assert.equal(groups.length,1);
   assert.equal(groups[0].change_alert_count,1);
   assert.equal(groups[0].conflicting_copies,false);
-});
-
-test('review source preference honours the recorded revision override', () => {
-  const rows = [record(), record({id:2,catalogue:'009901',override:true,time:'07:00'})].map(r => ({
-    id:r.sectionId, version_id:r.sectionVersionId, timetable_number:r.sourceKey,
-    catalogue_key:r.catalogueKey, extraction:r.extraction, source_override:r.override, status:'verified',
-  }));
-  const [group] = groupSectionReviews(rows);
-  assert.equal(group.preferred_section_id, 2);
-  assert.equal(group.conflicting_copies, true);
-  rows[1].source_override = false;
-  assert.equal(groupSectionReviews(rows)[0].preferred_section_id, 1);
+  rows[1].extraction=record({time:'07:00'}).extraction;
+  assert.equal(groupSectionReviews(rows)[0].conflicting_copies,true);
 });
 
 test('copy comparisons identify changed cells and reject unrelated timetable numbers', () => {

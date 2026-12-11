@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { policySummary, evaluateTimetable, reviewSnapshot } = require('../lib/gabsTimetablePolicy');
+const { policySummary, evaluateTimetable, familyWinnerIds, reviewSnapshot } = require('../lib/gabsTimetablePolicy');
 
 function version(id, { time = '06:00', date = '2026-09-01', catalogue = '004901', days = ['monday'], override = false } = {}) {
   return { id, section_id: 1, source_id: 1, timetable_number: '004901', catalogue_key: catalogue,
@@ -17,6 +17,16 @@ function row(approved = version(1), pending = version(2)) {
 }
 const evaluate = (rows, control = {}, options = {}) => evaluateTimetable(rows, control, { today: '2026-10-05', runId: 7, ...options });
 const trip = v => v.extraction.routes[0].directions[0].services[0].trips[0];
+// A version printing one service per comma-separated list of days.
+const printed = (id, times, date = '2026-09-01') => {
+  const v = version(id, { date });
+  v.extraction.routes[0].directions[0].services = Object.entries(times).map(([days, time]) => {
+    const service = structuredClone(version(id, { time, date, days: days.split(',') }).extraction.routes[0].directions[0].services[0]);
+    return { ...service, label: days };
+  });
+  return v;
+};
+const weekday = 'monday,tuesday,wednesday,thursday,friday';
 
 test('unchanged, clock-only and date-only revisions are eligible', () => {
   for (const [options, category] of [[{}, 'unchanged'], [{ time: '06:05' }, 'times_or_dates'], [{ date: '2026-09-14' }, 'times_or_dates']]) {
@@ -102,15 +112,6 @@ test('own-route then newest date chooses a revision; equal priority conflicts ne
 });
 
 test('a revision proposes only the service families it prints', () => {
-  const printed = (id, times, date = '2026-09-01') => {
-    const v = version(id, { date });
-    v.extraction.routes[0].directions[0].services = Object.entries(times).map(([days, time]) => {
-      const service = structuredClone(version(id, { time, date, days: days.split(',') }).extraction.routes[0].directions[0].services[0]);
-      return { ...service, label: days };
-    });
-    return v;
-  };
-  const weekday = 'monday,tuesday,wednesday,thursday,friday';
   // A holiday-only PDF neither removes nor changes approved weekday service.
   const holiday = evaluate([row(printed(1, { [weekday]: '06:00' }), printed(2, { public_holiday: '08:00' }))]);
   assert.equal(holiday.category, 'new');
@@ -127,6 +128,20 @@ test('a revision proposes only the service families it prints', () => {
   const regularOnly = evaluate([row(printed(1, { [weekday]: '06:00', public_holiday: '08:00' }), printed(2, { [weekday]: '06:05' }))]);
   assert.equal(regularOnly.state, 'eligible');
   assert.deepEqual(regularOnly.families.sort(), ['public_holiday', 'weekday']);
+});
+
+test('each service family has its own preferred copy, so a newer holiday-only PDF never stands in for regular service', () => {
+  const copy = (id, record, catalogue, state = 'approved') => ({ id, status: 'verified', catalogue_key: catalogue,
+    [state]: { ...record, section_id: id, source_id: id, catalogue_key: catalogue } });
+  const regular = copy(1, printed(1, { [weekday]: '06:00', public_holiday: '08:00' }), '004901');
+  const holiday = copy(2, printed(2, { public_holiday: '08:30' }, '2026-12-16'), '004901-PH', 'pending');
+  const mixed = copy(3, printed(3, { [weekday]: '06:05' }, '2026-10-01'), '009901');
+  const winners = options => Object.fromEntries(familyWinnerIds([regular, holiday, mixed], options));
+  assert.deepEqual(winners({ pending: true }), { weekday: '1', public_holiday: '2' });
+  assert.deepEqual(winners(), { weekday: '1', public_holiday: '1' });
+  // A reviewer's explicit selection outranks the own-route copy.
+  mixed.approved.source_override = true;
+  assert.deepEqual(winners({ pending: true }), { weekday: '3', public_holiday: '2' });
 });
 
 test('overrides cannot be replaced automatically, even by time-only changes', () => {

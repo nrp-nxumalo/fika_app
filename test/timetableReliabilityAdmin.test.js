@@ -443,13 +443,13 @@ test('admin page quarantines parser failures without offering publication', () =
 
 test('timetable review signs shared actions and links physical page evidence and copy differences', () => {
   const html = renderAdminPage({sources:[],checkRuns:[],audit:null,samples:[],sectionGroups:[{
-    timetable_number:'004901',preferred_section_id:1,preferred_version_id:10,conflicting_copies:true,
+    timetable_number:'004901',preferred_version_ids:{weekday:'10'},conflicting_copies:true,
     decision:{state:'needs_review',snapshot:'b'.repeat(64),reasons:[],current_dates:['2026-08-01'],proposed_dates:['2026-09-01'],families:['weekday'],selected_version_ids:['20']},
     variants:[{copies:[{id:2,version_id:20,pending_version_id:20,content_sha256:'a'.repeat(64),
-      catalogue_key:'005001',status:'changed_review_required',direction_name:'<Tafelsig>',
+      catalogue_key:'005001',status:'changed_review_required',direction_name:'<Tafelsig>',review_summary:{families:{weekday:{}}},
       effective_date:'2026-09-01',evidence:[{document_version_id:5,pages:[1,2]}]},
       {id:3,version_id:10,approved_version_id:10,content_sha256:'c'.repeat(64),catalogue_key:'004901',status:'verified',
-        evidence:[{document_version_id:6,pages:[3]}]},
+        review_summary:{families:{weekday:{}}},evidence:[{document_version_id:6,pages:[3]}]},
       {id:4,version_id:9,content_sha256:'d'.repeat(64),catalogue_key:'004902',status:'withdrawn',
         evidence:[{document_version_id:7,pages:[4]}]}]}],
   }]}, 'secret');
@@ -460,7 +460,10 @@ test('timetable review signs shared actions and links physical page evidence and
   assert.match(html, new RegExp(actionToken('secret','timetable-approve',`004901:${'b'.repeat(64)}`)));
   assert.match(html, /versions\/5\/pdf#page=1/);
   assert.match(html, /pages 1, 2/);
-  assert.match(html, /comparison\?against=10/);
+  // Only a copy with a service day preferred from another copy links to that comparison.
+  assert.match(html, /compare\/section\/20\?against=preferred/);
+  assert.match(html, /section-versions\/20\/comparison\?against=preferred/);
+  assert.doesNotMatch(html, /\/10(\/comparison)?\?against=/);
   assert.match(html, /&lt;Tafelsig&gt;/);
   assert.doesNotMatch(html, /sources\/bulk-approve/);
 });
